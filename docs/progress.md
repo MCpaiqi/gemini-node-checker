@@ -1,5 +1,23 @@
 # SDD ledger — plan: docs/superpowers/plans/2026-11-24-gemini-checker.md
 
+## Compact results UI — 2026-11-26
+
+- Followed the user's reference image: six result columns, independent IP type
+  and native/broadcast pills, numeric risk badges with proportional bars,
+  compact sidebar and combined CSV/JSON export menu.
+- Replaced the concatenated bottom detail strip with an on-demand grouped
+  dialog (double-click, Enter or context menu). Preserve both observed exits,
+  source, timings, HTTP evidence, ASN and organization. Ctrl+C remains scoped to
+  table focus; preset countries can be combined and removed independently.
+- Four new Qt behavior tests went red before implementation, then passed.
+  Native preview checks covered both themes, the 1020px minimum width, valid
+  zero, unknown/API failure and details; previews use illustrative data only.
+- Independent review found no actionable bugs and checked keyboard/dialog
+  behavior. Final suite: 71 passed in 47.08s. Diff whitespace check clean.
+- Built `release/GeminiNodeChecker-UI.exe`, confirmed the details and risk
+  delegate are bundled, and passed a hidden packaged startup check. Existing
+  release artifact preserved. Source changes are left for the user's review.
+
 ## IPPure addition — 2026-11-25
 
 - IPv4 correction: the user's screenshot and a live API request reproduced

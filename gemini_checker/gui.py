@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 import threading
 
-from PyQt6.QtCore import QObject, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QEvent, QObject, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QAction, QDragEnterEvent, QDropEvent, QFont, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QAbstractItemView,
@@ -40,6 +40,7 @@ from PyQt6.QtWidgets import (
 from .core import CoreError, discover_core
 from .models import Result
 from .report import export_csv, export_json
+from .result_details import NodeDetailsDialog
 from .scanner import run_scan
 from .subscription import SubscriptionError, download_subscription, filter_nodes, parse_subscription
 from .ui_theme import (
@@ -47,6 +48,7 @@ from .ui_theme import (
     LIGHT_PALETTE,
     BadgeDelegate,
     Palette,
+    RiskDelegate,
     apply_windows_titlebar_theme,
     build_stylesheet,
     create_app_icon,
@@ -143,7 +145,7 @@ class MainWindow(QMainWindow):
         if screen is not None:
             avail = screen.availableGeometry()
             w = min(1320, max(1080, avail.width() - 120))
-            h = min(860, max(720, avail.height() - 100))
+            h = min(820, max(700, avail.height() - 100))
             self.resize(w, h)
         else:
             self.resize(1240, 820)
@@ -158,6 +160,7 @@ class MainWindow(QMainWindow):
         self.total = 0
         self.current_filter = FILTER_ALL
         self.log_expanded = False
+        self._details_dialog = None
 
         self.bridge = ScanBridge(self)
         self.bridge.log.connect(self._append_log)
@@ -175,7 +178,12 @@ class MainWindow(QMainWindow):
 
         # Copy shortcut on table
         copy_shortcut = QShortcut(QKeySequence.StandardKey.Copy, self.table)
+        copy_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         copy_shortcut.activated.connect(self.copy_selected_row)
+        for key in ("Return", "Enter"):
+            shortcut = QShortcut(QKeySequence(key), self.table)
+            shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            shortcut.activated.connect(self.show_node_details)
 
     # ------------------------------------------------------------------ UI Build
     def _build_ui(self) -> None:
@@ -198,7 +206,7 @@ class MainWindow(QMainWindow):
         splitter.setChildrenCollapsible(False)
         splitter.addWidget(self._build_sidebar())
         splitter.addWidget(self._build_workspace())
-        splitter.setSizes([350, 920])
+        splitter.setSizes([300, 980])
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
 
@@ -218,13 +226,14 @@ class MainWindow(QMainWindow):
             self.workers_spin,
             self.timeout_spin,
             self.ip_quality_check,
+            self.proxy_options_btn,
             *self.preset_buttons,
         ]
 
     def _build_header(self) -> QFrame:
         header = QFrame()
         header.setObjectName("HeaderBar")
-        header.setFixedHeight(60)
+        header.setFixedHeight(56)
         layout = QHBoxLayout(header)
         layout.setContentsMargins(20, 0, 20, 0)
         layout.setSpacing(12)
@@ -261,8 +270,8 @@ class MainWindow(QMainWindow):
 
     def _build_sidebar(self) -> QWidget:
         panel = QWidget()
-        panel.setMinimumWidth(315)
-        panel.setMaximumWidth(460)
+        panel.setMinimumWidth(276)
+        panel.setMaximumWidth(380)
         panel_layout = QVBoxLayout(panel)
         panel_layout.setContentsMargins(0, 0, 8, 0)
         panel_layout.setSpacing(12)
@@ -284,8 +293,8 @@ class MainWindow(QMainWindow):
         src_card = QFrame()
         src_card.setObjectName("SidebarCard")
         src_layout = QVBoxLayout(src_card)
-        src_layout.setContentsMargins(14, 14, 14, 14)
-        src_layout.setSpacing(9)
+        src_layout.setContentsMargins(12, 12, 12, 12)
+        src_layout.setSpacing(8)
 
         src_hdr = QHBoxLayout()
         src_title = QLabel("订阅来源")
@@ -305,7 +314,7 @@ class MainWindow(QMainWindow):
         self.urls_edit = QPlainTextEdit()
         self.urls_edit.setObjectName("UrlInput")
         self.urls_edit.setPlaceholderText("每行粘贴一条 Clash / Mihomo YAML 订阅链接…\n（链接不会写入日志或导出报告）")
-        self.urls_edit.setFixedHeight(92)
+        self.urls_edit.setFixedHeight(74)
         self.urls_edit.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         self.urls_edit.textChanged.connect(self._update_url_count)
         src_layout.addWidget(self.urls_edit)
@@ -313,11 +322,13 @@ class MainWindow(QMainWindow):
         file_row = QHBoxLayout()
         file_row.setSpacing(8)
         self.import_btn = QPushButton("导入本地 YAML…")
+        self.import_btn.setToolTip("选择 YAML 文件，也可以直接拖入窗口")
         self.import_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.import_btn.clicked.connect(self.import_files)
         self.clear_files_btn = QPushButton("清除")
         self.clear_files_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.clear_files_btn.clicked.connect(self.clear_files)
+        self.clear_files_btn.setVisible(False)
         file_row.addWidget(self.import_btn, 1)
         file_row.addWidget(self.clear_files_btn)
         src_layout.addLayout(file_row)
@@ -325,6 +336,7 @@ class MainWindow(QMainWindow):
         self.file_hint_label = QLabel("支持直接将 .yaml / .yml 文件拖入窗口")
         self.file_hint_label.setObjectName("MutedText")
         self.file_hint_label.setWordWrap(True)
+        self.file_hint_label.setVisible(False)
         src_layout.addWidget(self.file_hint_label)
 
         self.file_chips_container = QWidget()
@@ -340,8 +352,8 @@ class MainWindow(QMainWindow):
         cfg_card = QFrame()
         cfg_card.setObjectName("SidebarCard")
         cfg_layout = QVBoxLayout(cfg_card)
-        cfg_layout.setContentsMargins(14, 14, 14, 14)
-        cfg_layout.setSpacing(10)
+        cfg_layout.setContentsMargins(12, 12, 12, 12)
+        cfg_layout.setSpacing(8)
 
         cfg_title = QLabel("检测配置")
         cfg_title.setObjectName("SectionTitle")
@@ -364,20 +376,32 @@ class MainWindow(QMainWindow):
         core_row.addWidget(self.browse_core_btn)
         cfg_layout.addLayout(core_row)
 
-        # Download proxy
+        # Subscription proxy settings stay available without filling the sidebar.
+        self.proxy_options_btn = QPushButton("▸ 订阅下载代理 · 已启用")
+        self.proxy_options_btn.setObjectName("GhostButton")
+        self.proxy_options_btn.setCheckable(True)
+        self.proxy_options_btn.setToolTip("展开设置订阅下载代理；默认 http://127.0.0.1:7897")
+        cfg_layout.addWidget(self.proxy_options_btn)
+        self.proxy_options = QWidget()
+        proxy_layout = QVBoxLayout(self.proxy_options)
+        proxy_layout.setContentsMargins(0, 0, 0, 0)
+        proxy_layout.setSpacing(6)
+        self.proxy_options.setVisible(False)
+        self.proxy_options_btn.toggled.connect(self._toggle_proxy_options)
         self.proxy_check = QCheckBox("订阅下载代理")
         self.proxy_check.setChecked(True)
         self.proxy_check.toggled.connect(self._on_proxy_toggled)
-        cfg_layout.addWidget(self.proxy_check)
+        proxy_layout.addWidget(self.proxy_check)
 
         self.proxy_edit = QLineEdit("http://127.0.0.1:7897")
         self.proxy_edit.setPlaceholderText("例如 http://127.0.0.1:7897")
-        cfg_layout.addWidget(self.proxy_edit)
+        proxy_layout.addWidget(self.proxy_edit)
 
         proxy_hint = QLabel("仅用于下载订阅；节点检测走各自独立代理")
         proxy_hint.setObjectName("MutedText")
         proxy_hint.setWordWrap(True)
-        cfg_layout.addWidget(proxy_hint)
+        proxy_layout.addWidget(proxy_hint)
+        cfg_layout.addWidget(self.proxy_options)
 
         # Regex Filter + Presets
         filter_lbl = QLabel("名称筛选（正则表达式，留空测全部）")
@@ -406,7 +430,7 @@ class MainWindow(QMainWindow):
         preset_row.addStretch(1)
         cfg_layout.addLayout(preset_row)
 
-        self.ip_quality_check = QCheckBox("检测 IP 类型与纯净度（IPPure）")
+        self.ip_quality_check = QCheckBox("IP 类型与纯净度（IPPure IPv4）")
         self.ip_quality_check.setChecked(True)
         self.ip_quality_check.setToolTip("通过每个节点固定使用 IPv4 查询 IPPure，解析和查询合计最长 8 秒；失败不影响 Gemini 地区结果。")
         cfg_layout.addWidget(self.ip_quality_check)
@@ -443,6 +467,11 @@ class MainWindow(QMainWindow):
         num_row.addLayout(w_col, 1)
         num_row.addLayout(t_col, 1)
         cfg_layout.addLayout(num_row)
+
+        safety_note = QLabel("独立检测，不改动系统代理或当前节点。\n非 CHN 仅为地区候选，仍需手动验证对话。")
+        safety_note.setObjectName("EvidenceNote")
+        safety_note.setWordWrap(True)
+        cfg_layout.addWidget(safety_note)
 
         scroll_layout.addWidget(cfg_card)
         scroll_layout.addStretch(1)
@@ -543,23 +572,22 @@ class MainWindow(QMainWindow):
         self.search_edit = QLineEdit()
         self.search_edit.setPlaceholderText("搜索节点、IP、住宅 / 机房…")
         self.search_edit.setClearButtonEnabled(True)
-        self.search_edit.setMinimumWidth(140)
+        self.search_edit.setMinimumWidth(90)
         self.search_edit.textChanged.connect(self.refresh_table)
         toolbar.addWidget(self.search_edit, 1)
 
         self.copy_cand_btn = QPushButton("复制候选")
         self.copy_cand_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.copy_cand_btn.clicked.connect(self.copy_candidates)
-        self.export_csv_btn = QPushButton("导出 CSV")
-        self.export_csv_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.export_csv_btn.clicked.connect(lambda: self.export_results("csv"))
-        self.export_json_btn = QPushButton("导出 JSON")
-        self.export_json_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.export_json_btn.clicked.connect(lambda: self.export_results("json"))
+        self.export_btn = QPushButton("导出 CSV / JSON")
+        self.export_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        export_menu = QMenu(self.export_btn)
+        export_menu.addAction("导出 CSV…", lambda: self.export_results("csv"))
+        export_menu.addAction("导出 JSON…", lambda: self.export_results("json"))
+        self.export_btn.setMenu(export_menu)
 
         toolbar.addWidget(self.copy_cand_btn)
-        toolbar.addWidget(self.export_csv_btn)
-        toolbar.addWidget(self.export_json_btn)
+        toolbar.addWidget(self.export_btn)
         tc_layout.addLayout(toolbar)
 
         # Stacked widget: Empty State vs Table
@@ -578,51 +606,43 @@ class MainWindow(QMainWindow):
         empty_layout.addWidget(self.empty_title)
         empty_layout.addWidget(self.empty_sub)
 
-        self.table = QTableWidget(0, 9)
-        self.table.setHorizontalHeaderLabels(["来源", "节点名称", "检测结果", "地区", "IP 类型 / 属性",
-                                             "纯净度风险分 ↓", "出口 IPv4", "IPPure IP", "耗时"])
-        self.table.horizontalHeaderItem(4).setToolTip("IPPure 的住宅 / 机房及原生 / 广播分类，缺失字段显示未知。")
+        self.table = QTableWidget(0, 6)
+        self.table.setHorizontalHeaderLabels(["节点名称", "Gemini 地区", "出口 IPv4", "IP 类型", "IP 属性", "纯净度风险分"])
+        self.table.horizontalHeaderItem(1).setToolTip("未登录 Gemini 页面的地区标记，非 CHN 未验证账号可对话。")
+        self.table.horizontalHeaderItem(2).setToolTip("优先显示 IPPure 观察到的出口；不可用时显示 ipify，具体来源见提示及节点详情。")
+        self.table.horizontalHeaderItem(3).setToolTip("IPPure 的住宅 / 机房分类，缺失字段显示未知。")
+        self.table.horizontalHeaderItem(4).setToolTip("IPPure 的原生 / 广播属性，缺失字段显示未知。")
         self.table.horizontalHeaderItem(5).setToolTip("IPPure 原始风险分 0–100，越低越纯净。点击按数值排序；未知不代表低风险。")
-        self.table.horizontalHeaderItem(6).setToolTip("ipify 观察到的出口 IPv4，与 IPPure 或 Gemini 所见出口可能不同。")
-        self.table.horizontalHeaderItem(7).setToolTip("IPPure 观察到的出口 IP；类型和风险分对应此地址。")
         self.table.setAlternatingRowColors(True)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setShowGrid(False)
         self.table.setSortingEnabled(True)
+        self.table.setWordWrap(False)
         self.table.verticalHeader().setVisible(False)
-        self.table.verticalHeader().setDefaultSectionSize(38)
+        self.table.verticalHeader().setDefaultSectionSize(44)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._show_table_menu)
-        self.table.itemSelectionChanged.connect(self._on_row_selected)
-        self.table.cellDoubleClicked.connect(lambda _r, _c: self.copy_selected_row())
+        self.table.cellDoubleClicked.connect(lambda _r, _c: self.show_node_details())
+        self.table.setToolTip("双击或按 Enter 查看节点详情；Ctrl+C 复制所选结果；右键查看更多操作。")
 
         self.badge_delegate = BadgeDelegate(self.palette_theme, self.table)
-        self.table.setItemDelegateForColumn(2, self.badge_delegate)
+        self.table.setItemDelegateForColumn(1, self.badge_delegate)
         self.table.setItemDelegateForColumn(3, self.badge_delegate)
+        self.table.setItemDelegateForColumn(4, self.badge_delegate)
+        self.risk_delegate = RiskDelegate(self.palette_theme, self.table)
+        self.table.setItemDelegateForColumn(5, self.risk_delegate)
 
         header = self.table.horizontalHeader()
         header.setHighlightSections(False)
-        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
-        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
-        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
-        header.setSectionResizeMode(4, QHeaderView.ResizeMode.Interactive)
-        header.setSectionResizeMode(5, QHeaderView.ResizeMode.Interactive)
-        header.setSectionResizeMode(6, QHeaderView.ResizeMode.Interactive)
-        header.setSectionResizeMode(7, QHeaderView.ResizeMode.Interactive)
-        header.setSectionResizeMode(8, QHeaderView.ResizeMode.Interactive)
-        header.setStretchLastSection(True)
-        self.table.setColumnWidth(0, 60)
-        self.table.setColumnWidth(1, 140)
-        self.table.setColumnWidth(2, 195)
-        self.table.setColumnWidth(3, 64)
-        self.table.setColumnWidth(4, 150)
-        self.table.setColumnWidth(5, 132)
-        self.table.setColumnWidth(6, 138)
-        self.table.setColumnWidth(7, 138)
-        self.table.setColumnWidth(8, 76)
+        header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for column, width in [(1, 106), (2, 160), (3, 94), (4, 94), (5, 182)]:
+            header.setSectionResizeMode(column, QHeaderView.ResizeMode.Interactive)
+            self.table.setColumnWidth(column, width)
+        self.table.sortItems(5, Qt.SortOrder.AscendingOrder)
+        self.table.viewport().installEventFilter(self)
 
         self.table_stack.addWidget(empty_widget)
         self.table_stack.addWidget(self.table)
@@ -630,29 +650,9 @@ class MainWindow(QMainWindow):
 
         layout.addWidget(table_card, 1)
 
-        # ---- Detail Inspector Strip ----
-        inspector = QFrame()
-        inspector.setObjectName("InspectorBar")
-        insp_layout = QHBoxLayout(inspector)
-        insp_layout.setContentsMargins(14, 9, 14, 9)
-        insp_layout.setSpacing(10)
-
-        insp_tag = QLabel("详情")
-        insp_tag.setObjectName("FieldLabel")
-        self.detail_label = QLabel("选择一行查看详细说明；双击或按 Ctrl+C 复制该行，右键查看更多操作。")
-        self.detail_label.setObjectName("MutedText")
-        self.detail_label.setWordWrap(True)
-        self.detail_label.setTextFormat(Qt.TextFormat.PlainText)
-        self.detail_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-
         self.toast_label = QLabel("")
-        self.toast_label.setStyleSheet("font-size: 12px; font-weight: 600; color: #10B981;")
+        self.toast_label.setObjectName("SuccessToast")
         self.toast_label.setVisible(False)
-
-        insp_layout.addWidget(insp_tag)
-        insp_layout.addWidget(self.detail_label, 1)
-        insp_layout.addWidget(self.toast_label)
-        layout.addWidget(inspector)
 
         # ---- Collapsible Log Drawer ----
         log_drawer = QFrame()
@@ -681,6 +681,7 @@ class MainWindow(QMainWindow):
 
         log_hdr.addWidget(self.log_toggle_btn)
         log_hdr.addWidget(self.log_preview_label, 1)
+        log_hdr.addWidget(self.toast_label)
         log_hdr.addWidget(self.clear_log_btn)
         ld_layout.addLayout(log_hdr)
 
@@ -692,19 +693,22 @@ class MainWindow(QMainWindow):
         ld_layout.addWidget(self.log_view)
         layout.addWidget(log_drawer)
 
-        # ---- Footer Disclaimer ----
-        disclaimer = QLabel("地区初筛：非 CHN ≠ 已验证可对话。Google 页面格式、账号状态及出口变化均可能影响结果。")
-        disclaimer.setObjectName("MutedText")
-        disclaimer.setContentsMargins(4, 0, 4, 0)
-        layout.addWidget(disclaimer)
-
         return right
 
     # ------------------------------------------------------------------ Theme
+    def eventFilter(self, watched, event):
+        if watched is self.table.viewport() and event.type() == QEvent.Type.Resize:
+            compact = event.size().width() < 800
+            widths = (90, 134, 76, 76, 120) if compact else (106, 160, 94, 94, 182)
+            for column, width in enumerate(widths, 1):
+                self.table.setColumnWidth(column, width)
+        return super().eventFilter(watched, event)
+
     def _apply_theme(self, palette: Palette) -> None:
         self.palette_theme = palette
         self.setStyleSheet(build_stylesheet(palette))
         self.badge_delegate.set_palette(palette)
+        self.risk_delegate.set_palette(palette)
         self.table.viewport().update()
         self.theme_btn.setText("浅色模式" if palette.is_dark else "深色模式")
         apply_windows_titlebar_theme(int(self.winId()), palette.is_dark)
@@ -718,7 +722,8 @@ class MainWindow(QMainWindow):
         ok = bool(path) and Path(path).is_file()
         if ok:
             self.core_badge_btn.setObjectName("CoreBadgeOk")
-            self.core_badge_btn.setText(f"● 内核就绪 · {Path(path).name}")
+            self.core_badge_btn.setText("● Mihomo 内核已就绪")
+            self.core_badge_btn.setToolTip(path)
         else:
             self.core_badge_btn.setObjectName("CoreBadgeMissing")
             self.core_badge_btn.setText("● 未找到 Mihomo 内核")
@@ -727,24 +732,37 @@ class MainWindow(QMainWindow):
 
     def _update_url_count(self) -> None:
         urls = [line.strip() for line in self.urls_edit.toPlainText().splitlines() if line.strip()]
-        self.url_count_label.setText(f"{len(urls)} 条链接")
+        self.url_count_label.setText(f"{len(urls)} 条链接 · {len(self.files)} 个文件")
 
     def _clear_urls(self) -> None:
         self.urls_edit.clear()
 
     def _on_proxy_toggled(self, checked: bool) -> None:
         self.proxy_edit.setEnabled(checked and not self.running)
+        self._toggle_proxy_options(self.proxy_options_btn.isChecked())
+
+    def _toggle_proxy_options(self, expanded: bool) -> None:
+        self.proxy_options.setVisible(expanded)
+        state = "已启用" if self.proxy_check.isChecked() else "未启用"
+        self.proxy_options_btn.setText(f"{'▾' if expanded else '▸'} 订阅下载代理 · {state}")
 
     def _toggle_preset(self, regex: str) -> None:
-        if self.pattern_edit.text().strip() == regex:
-            self.pattern_edit.clear()
+        known = {part for _, preset in PRESET_FILTERS for part in preset.split("|")}
+        parts = [part for part in self.pattern_edit.text().strip().split("|") if part]
+        # Complex handwritten expressions stay intact until a preset is chosen.
+        if any(part not in known for part in parts):
+            parts = []
+        target = regex.split("|")
+        if all(part in parts for part in target):
+            parts = [part for part in parts if part not in target]
         else:
-            self.pattern_edit.setText(regex)
+            parts.extend(part for part in target if part not in parts)
+        self.pattern_edit.setText("|".join(parts))
 
     def _sync_preset_chips(self) -> None:
-        current = self.pattern_edit.text().strip()
+        parts = self.pattern_edit.text().strip().split("|")
         for btn in self.preset_buttons:
-            selected = current == btn.property("regex")
+            selected = all(part in parts for part in btn.property("regex").split("|"))
             if btn.property("selected") != selected:
                 btn.setProperty("selected", selected)
                 btn.style().unpolish(btn)
@@ -781,6 +799,8 @@ class MainWindow(QMainWindow):
         self._rebuild_file_chips()
 
     def _rebuild_file_chips(self) -> None:
+        self._update_url_count()
+        self.clear_files_btn.setVisible(bool(self.files))
         while self.file_chips_layout.count():
             item = self.file_chips_layout.takeAt(0)
             widget = item.widget()
@@ -795,10 +815,12 @@ class MainWindow(QMainWindow):
         self.file_hint_label.setText(f"已导入 {len(self.files)} 个本地 YAML 文件：")
         for path in self.files:
             row = QWidget()
+            row.setObjectName("FileChip")
             rl = QHBoxLayout(row)
-            rl.setContentsMargins(0, 0, 0, 0)
+            rl.setContentsMargins(8, 3, 4, 3)
             rl.setSpacing(6)
-            lbl = QLabel(f"📄 {Path(path).name}")
+            lbl = QLabel(Path(path).name)
+            lbl.setTextFormat(Qt.TextFormat.PlainText)
             lbl.setToolTip(path)
             lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             rm = QPushButton("×")
@@ -885,7 +907,7 @@ class MainWindow(QMainWindow):
         self.start_btn.setVisible(False)
         self.cancel_btn.setVisible(True)
         self.cancel_btn.setEnabled(True)
-        self.cancel_btn.setText("取消检测")
+        self.cancel_btn.setText("正在检测… 点击停止")
 
         self.progress.setRange(0, 0)  # indeterminate while fetching subscriptions
         self.kpi_total.set_data("读取中…", "正在解析订阅")
@@ -1018,56 +1040,50 @@ class MainWindow(QMainWindow):
         mono_font = QFont("Cascadia Mono", 9)
         mono_font.setStyleHint(QFont.StyleHint.Monospace)
 
-        source_item = QTableWidgetItem(result.source)
-        source_item.setData(Qt.ItemDataRole.UserRole, result_index)
-        source_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-
         name_item = QTableWidgetItem(result.name)
-        name_item.setToolTip(result.name)
+        name_item.setData(Qt.ItemDataRole.UserRole, result_index)
+        name_item.setToolTip(f"{result.name}\n来源：{result.source}\n双击查看节点详情")
+        name_font = QFont(self.table.font())
+        name_font.setWeight(QFont.Weight.DemiBold)
+        name_item.setFont(name_font)
 
-        status_item = QTableWidgetItem(result.label)
-        status_item.setData(BadgeDelegate.STATUS_ROLE, result.status)
-
-        region_item = QTableWidgetItem(result.region or "—")
+        region_text = result.region or {"page_error": "页面受限", "error": "连接失败",
+                                        "cancelled": "已取消"}.get(result.status, "未知地区")
+        prefix = "✓ " if result.status == "candidate" else ("△ " if result.status == "chn" else "")
+        region_item = QTableWidgetItem(prefix + region_text)
         region_item.setData(BadgeDelegate.STATUS_ROLE, result.status)
-        region_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-
-        ip_item = QTableWidgetItem(result.exit_ipv4 or "—")
-        ip_item.setFont(mono_font)
-        ip_item.setTextAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
-
-        time_item = NumericTableItem(f"{result.elapsed_ms / 1000:.1f}s")
-        time_item.setData(NumericTableItem.SORT_ROLE, result.elapsed_ms)
-        time_item.setFont(mono_font)
-        time_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+        region_item.setToolTip(f"{result.label}\n{result.detail}")
 
         quality = result.ip_quality
-        quality_ip = QTableWidgetItem(quality.ip or "—")
-        quality_ip.setFont(mono_font)
-        type_text = f"{quality.type_label} / {quality.native_label}" if quality.ip else quality.score_label
-        type_item = QTableWidgetItem(type_text)
-        type_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-        score_item = NumericTableItem(quality.score_label)
+        quality_ipv4 = quality.ip if quality.ip and ":" not in quality.ip else ""
+        display_ip = quality_ipv4 or result.exit_ipv4
+        ip_item = QTableWidgetItem(display_ip or "—")
+        ip_item.setFont(mono_font)
+        ip_source = "IPPure" if quality_ipv4 else "ipify"
+        ip_tip = f"{ip_source} 观察到的出口 IPv4：{display_ip}" if display_ip else "尚未获取出口 IPv4"
+        if quality.ip and result.exit_ipv4 and quality.ip != result.exit_ipv4:
+            ip_tip += "\nIPPure 与 ipify 出口不同，双击查看两个地址。"
+        ip_item.setToolTip(ip_tip)
+
+        type_item = QTableWidgetItem(quality.type_label if quality.ip else quality.score_label)
+        type_item.setData(BadgeDelegate.TONE_ROLE, "success" if quality.is_residential else "neutral")
+        native_item = QTableWidgetItem(quality.native_label if quality.ip else quality.score_label)
+        native_item.setData(BadgeDelegate.TONE_ROLE, "neutral" if quality.is_broadcast is None else
+                            ("warning" if quality.is_broadcast else "accent"))
+        score_text = f"{quality.fraud_score:g} 分" if quality.fraud_score is not None else quality.score_label
+        score_item = NumericTableItem(score_text)
         score_item.setData(NumericTableItem.SORT_ROLE, quality.fraud_score if quality.fraud_score is not None else 101)
-        score_item.setFont(mono_font)
-        score_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+        score_item.setData(RiskDelegate.VALUE_ROLE, quality.fraud_score)
         quality_tip = f"IPPure IP：{quality.ip or '未知'}\n风险分 0–100，越低越纯净。"
         if quality.detail:
             quality_tip += f"\n{quality.detail}"
         if quality.ip and result.exit_ipv4 and quality.ip != result.exit_ipv4:
             quality_tip += "\nIPPure 与 ipify 出口不同；类型和风险分仅对应 IPPure IP。"
-        for item in (quality_ip, type_item, score_item):
+        for item in (type_item, native_item, score_item):
             item.setToolTip(quality_tip)
 
-        self.table.setItem(row, 0, source_item)
-        self.table.setItem(row, 1, name_item)
-        self.table.setItem(row, 2, status_item)
-        self.table.setItem(row, 3, region_item)
-        self.table.setItem(row, 4, type_item)
-        self.table.setItem(row, 5, score_item)
-        self.table.setItem(row, 6, ip_item)
-        self.table.setItem(row, 7, quality_ip)
-        self.table.setItem(row, 8, time_item)
+        for column, item in enumerate((name_item, region_item, ip_item, type_item, native_item, score_item)):
+            self.table.setItem(row, column, item)
 
     def refresh_table(self) -> None:
         sorting = self.table.isSortingEnabled()
@@ -1115,11 +1131,8 @@ class MainWindow(QMainWindow):
         self.kpi_chn.set_data(str(chn), chn_pct)
         self.kpi_other.set_data(str(other), other_pct)
 
-        self.seg_buttons[FILTER_ALL].setText(f"全部 ({done})")
-        self.seg_buttons[FILTER_CANDIDATE].setText(f"非 CHN 候选 ({cand})")
-        self.seg_buttons[FILTER_CHN].setText(f"仅 CHN ({chn})")
-        self.seg_buttons[FILTER_OTHER].setText(f"未知 / 失败 ({other})")
-        self.copy_cand_btn.setText(f"复制候选 ({cand})" if cand else "复制候选")
+        self.copy_cand_btn.setText("复制候选")
+        self.copy_cand_btn.setToolTip(f"复制全部 {cand} 个非 CHN 候选节点")
 
         for key, card in self.kpi_cards.items():
             card.set_active(key == self.current_filter)
@@ -1137,31 +1150,17 @@ class MainWindow(QMainWindow):
             return self.results[idx]
         return None
 
-    def _on_row_selected(self) -> None:
+    def show_node_details(self) -> None:
         result = self._selected_result()
         if result is None:
             return
-        meta_parts = []
-        if result.http_status:
-            meta_parts.append(f"HTTP {result.http_status}")
-        if result.region:
-            meta_parts.append(f"地区 {result.region}")
-        if result.exit_ipv4:
-            meta_parts.append(f"ipify {result.exit_ipv4}")
-        quality = result.ip_quality
-        quality_detail = quality.detail
-        if quality.ip:
-            meta_parts.extend([f"IPPure {quality.ip}", quality.type_label, quality.native_label,
-                               f"风险分 {quality.score_label}（越低越纯净）"])
-            meta_parts.extend(part for part in [quality.country, quality.region, quality.city,
-                                                f"AS{quality.asn}" if quality.asn is not None else "",
-                                                quality.organization] if part)
-            if result.exit_ipv4 and quality.ip != result.exit_ipv4:
-                quality_detail += " IPPure 与 ipify 出口不同；类型和风险分仅对应 IPPure IP。"
-        if result.checked_at:
-            meta_parts.append(result.checked_at)
-        meta = f" [{' · '.join(meta_parts)}]" if meta_parts else ""
-        self.detail_label.setText(f"{result.name}{meta}：{result.detail} {quality_detail}".strip())
+        if self._details_dialog is not None:
+            self._details_dialog.close()
+        dialog = NodeDetailsDialog(result, self.palette_theme, self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.finished.connect(lambda _: setattr(self, "_details_dialog", None))
+        self._details_dialog = dialog
+        dialog.open()
 
     def _show_table_menu(self, pos) -> None:
         index = self.table.indexAt(pos)
@@ -1171,17 +1170,23 @@ class MainWindow(QMainWindow):
         if result is None:
             return
         menu = QMenu(self)
+        act_details = QAction("查看节点详情", self)
+        act_details.triggered.connect(self.show_node_details)
         act_name = QAction("复制节点名称", self)
         act_row = QAction("复制整行结果", self)
-        act_ip = QAction("复制出口 IPv4", self)
-        act_ip.setEnabled(bool(result.exit_ipv4))
+        primary_ip = result.ip_quality.ip if ":" not in result.ip_quality.ip else ""
+        primary_ip = primary_ip or result.exit_ipv4
+        act_ip = QAction("复制表格出口 IPv4", self)
+        act_ip.setEnabled(bool(primary_ip))
         act_cand = QAction("复制全部非 CHN 候选", self)
 
         act_name.triggered.connect(lambda: self._copy_text(result.name, "已复制节点名称"))
         act_row.triggered.connect(self.copy_selected_row)
-        act_ip.triggered.connect(lambda: self._copy_text(result.exit_ipv4, "已复制出口 IPv4"))
+        act_ip.triggered.connect(lambda: self._copy_text(primary_ip, "已复制出口 IPv4"))
         act_cand.triggered.connect(self.copy_candidates)
 
+        menu.addAction(act_details)
+        menu.addSeparator()
         menu.addAction(act_name)
         menu.addAction(act_row)
         menu.addAction(act_ip)

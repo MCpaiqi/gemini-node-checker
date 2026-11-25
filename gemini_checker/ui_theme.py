@@ -170,7 +170,7 @@ def create_app_icon(size: int = 64) -> QIcon:
 def build_stylesheet(p: Palette) -> str:
     """Generate the full application QSS stylesheet for the given palette."""
     return f"""
-    QMainWindow, QWidget#CentralRoot {{
+    QMainWindow, QWidget#CentralRoot, QDialog#NodeDetails {{
         background-color: {p.bg};
         color: {p.text};
         font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
@@ -235,6 +235,28 @@ def build_stylesheet(p: Palette) -> str:
     QLabel#MutedText {{
         font-size: 12px;
         color: {p.text_muted};
+    }}
+    QLabel#EvidenceNote {{
+        background-color: {p.accent_soft};
+        color: {p.accent_text};
+        border-radius: 7px;
+        padding: 9px;
+        font-size: 11px;
+    }}
+    QLabel#SuccessToast {{
+        color: {p.success_text};
+        font-size: 12px;
+        font-weight: 600;
+    }}
+    QWidget#FileChip {{
+        background-color: {p.accent_soft};
+        border: 1px solid {p.accent};
+        border-radius: 6px;
+    }}
+    QWidget#FileChip QLabel {{
+        color: {p.accent_text};
+        font-size: 11px;
+        font-weight: 600;
     }}
     QLabel#KpiLabel {{
         font-size: 12px;
@@ -430,7 +452,7 @@ def build_stylesheet(p: Palette) -> str:
         color: {p.text_secondary};
         border: 1px solid {p.border};
         border-radius: 11px;
-        padding: 3px 9px;
+        padding: 3px 7px;
         font-size: 11px;
         font-weight: 600;
     }}
@@ -466,9 +488,9 @@ def build_stylesheet(p: Palette) -> str:
         background-color: {p.surface_hover};
     }}
     QPushButton[segment="true"]:checked {{
-        background-color: {p.surface};
-        color: {p.accent_text};
-        border: 1px solid {p.border};
+        background-color: {p.accent};
+        color: #FFFFFF;
+        border: 1px solid {p.accent};
     }}
 
     /* Progress Bar */
@@ -480,7 +502,7 @@ def build_stylesheet(p: Palette) -> str:
         text-align: center;
     }}
     QProgressBar::chunk {{
-        background-color: {p.accent};
+        background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {p.accent}, stop:1 {p.success});
         border-radius: 4px;
     }}
 
@@ -511,7 +533,7 @@ def build_stylesheet(p: Palette) -> str:
         padding: 9px 10px;
         border: none;
         border-bottom: 1px solid {p.border};
-        border-right: 1px solid {p.border};
+        border-right: none;
     }}
     QHeaderView::section:last {{
         border-right: none;
@@ -590,9 +612,10 @@ def build_stylesheet(p: Palette) -> str:
 
 
 class BadgeDelegate(QStyledItemDelegate):
-    """Paints color-coded status pills (col 2) and region pills (col 3) cleanly."""
+    """Semantic pills shared by region, IP type and native/broadcast columns."""
 
     STATUS_ROLE = Qt.ItemDataRole.UserRole + 10
+    TONE_ROLE = Qt.ItemDataRole.UserRole + 11
 
     def __init__(self, palette: Palette, parent=None):
         super().__init__(parent)
@@ -601,92 +624,82 @@ class BadgeDelegate(QStyledItemDelegate):
     def set_palette(self, palette: Palette) -> None:
         self.palette = palette
 
-    def _colors_for_status(self, status: str) -> tuple[str, str, str]:
+    def _colors(self, tone):
         p = self.palette
-        if status == "candidate":
+        if tone in ("success", "candidate"):
             return p.success_soft, p.success_text, p.success
-        if status == "chn":
+        if tone in ("warning", "chn"):
             return p.warning_soft, p.warning_text, p.warning
-        if status in ("error", "page_error"):
+        if tone in ("danger", "error", "page_error"):
             return p.danger_soft, p.danger_text, p.danger
+        if tone == "accent":
+            return p.accent_soft, p.accent_text, p.accent
         return p.neutral_soft, p.neutral_text, p.text_muted
 
-    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index) -> None:
-        col = index.column()
-        if col not in (2, 3):
-            super().paint(painter, option, index)
-            return
-
-        painter.save()
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-
-        # Draw row background & selection highlight
-        if option.state & QStyle.StateFlag.State_Selected:
-            painter.fillRect(option.rect, QColor(self.palette.selection_bg))
-        else:
-            bg = self.palette.table_alt if index.row() % 2 == 1 else self.palette.surface
-            painter.fillRect(option.rect, QColor(bg))
-
-        # Bottom subtle separator line matching QSS
+    def _background(self, painter, option, index):
+        painter.setClipRect(option.rect)
+        selected = option.state & QStyle.StateFlag.State_Selected
+        background = self.palette.selection_bg if selected else (
+            self.palette.table_alt if index.row() % 2 else self.palette.surface)
+        painter.fillRect(option.rect, QColor(background))
         painter.setPen(QPen(QColor(self.palette.border), 1))
         painter.drawLine(option.rect.bottomLeft(), option.rect.bottomRight())
 
-        text = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
-        status = str(index.data(self.STATUS_ROLE) or "")
+    def _pill(self, painter, option, text, tone, available=None):
+        bg, fg, _ = self._colors(tone)
+        font = QFont(option.font)
+        font.setPointSize(9)
+        font.setWeight(QFont.Weight.DemiBold)
+        painter.setFont(font)
+        metrics = painter.fontMetrics()
+        width = min(available or option.rect.width() - 20, metrics.horizontalAdvance(text) + 18)
+        width = max(0, width)
+        rect = QRectF(option.rect.left() + 10, option.rect.center().y() - 11, width, 22)
+        path = QPainterPath()
+        path.addRoundedRect(rect, 11, 11)
+        painter.fillPath(path, QColor(bg))
+        painter.setPen(QColor(fg))
+        label = metrics.elidedText(text, Qt.TextElideMode.ElideRight, max(0, int(width) - 14))
+        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, label)
+        return rect
 
-        if col == 2 and text:
-            bg_hex, fg_hex, dot_hex = self._colors_for_status(status)
-            font = QFont(option.font)
-            font.setPointSize(9)
-            font.setWeight(QFont.Weight.DemiBold)
-            painter.setFont(font)
+    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index) -> None:
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        self._background(painter, option, index)
+        tone = index.data(self.TONE_ROLE) or index.data(self.STATUS_ROLE) or "neutral"
+        self._pill(painter, option, str(index.data() or "未知"), tone)
+        painter.restore()
 
-            fm = painter.fontMetrics()
-            text_w = fm.horizontalAdvance(text)
-            pill_h = 24
-            pill_w = min(option.rect.width() - 16, text_w + 26)
-            x = option.rect.left() + 8
-            y = option.rect.top() + (option.rect.height() - pill_h) // 2
 
-            pill_rect = QRectF(x, y, pill_w, pill_h)
+class RiskDelegate(BadgeDelegate):
+    """Original numeric risk plus a proportional bar; unknown has no bar."""
+
+    VALUE_ROLE = Qt.ItemDataRole.UserRole + 12
+
+    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index) -> None:
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        self._background(painter, option, index)
+        value = index.data(self.VALUE_ROLE)
+        text = str(index.data() or "未知")
+        if value is None:
+            painter.setFont(option.font)
+            painter.setPen(QColor(self.palette.text_muted))
+            painter.drawText(option.rect.adjusted(12, 0, -10, 0),
+                             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text)
+        else:
+            tone = "success" if value < 25 else ("warning" if value < 70 else "danger")
+            pill = self._pill(painter, option, text, tone, available=64)
+            left = pill.right() + 16
+            width = max(0, option.rect.right() - left - 12)
+            track = QRectF(left, option.rect.center().y() - 3, width, 6)
             path = QPainterPath()
-            path.addRoundedRect(pill_rect, pill_h / 2, pill_h / 2)
-            painter.fillPath(path, QColor(bg_hex))
-
-            # Small status dot
-            painter.setBrush(QColor(dot_hex))
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.drawEllipse(QRectF(x + 9, y + (pill_h - 6) / 2, 6, 6))
-
-            # Text
-            painter.setPen(QColor(fg_hex))
-            text_rect = QRect(int(x + 20), int(y), int(pill_w - 24), int(pill_h))
-            elided = fm.elidedText(text, Qt.TextElideMode.ElideRight, text_rect.width())
-            painter.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, elided)
-
-        elif col == 3:
-            if text and text != "—":
-                bg_hex, fg_hex, _ = self._colors_for_status(status)
-                font = QFont("Cascadia Mono", 9)
-                font.setStyleHint(QFont.StyleHint.Monospace)
-                font.setWeight(QFont.Weight.Bold)
-                painter.setFont(font)
-
-                fm = painter.fontMetrics()
-                pill_h = 22
-                pill_w = min(option.rect.width() - 12, fm.horizontalAdvance(text) + 18)
-                x = option.rect.left() + (option.rect.width() - pill_w) // 2
-                y = option.rect.top() + (option.rect.height() - pill_h) // 2
-
-                pill_rect = QRectF(x, y, pill_w, pill_h)
+            path.addRoundedRect(track, 3, 3)
+            painter.fillPath(path, QColor(self.palette.border))
+            if value > 0 and width > 0:
+                fill = QRectF(left, track.top(), width * min(value, 100) / 100, 6)
                 path = QPainterPath()
-                path.addRoundedRect(pill_rect, 6, 6)
-                painter.fillPath(path, QColor(bg_hex))
-
-                painter.setPen(QColor(fg_hex))
-                painter.drawText(pill_rect, Qt.AlignmentFlag.AlignCenter, text)
-            else:
-                painter.setPen(QColor(self.palette.text_muted))
-                painter.drawText(option.rect, Qt.AlignmentFlag.AlignCenter, "—")
-
+                path.addRoundedRect(fill, 3, 3)
+                painter.fillPath(path, QColor(self._colors(tone)[2]))
         painter.restore()
