@@ -1,6 +1,6 @@
 # Gemini 节点地区检测
 
-在 Windows 本地运行。填入 Clash / Mihomo YAML 订阅后，逐个节点请求未登录的 Gemini 页面，显示 `CHN`、`TWN`、`USA` 等地区标记，以及单独查询的出口 IPv4。支持多份订阅、名称筛选、并发检测、取消、复制候选节点和 CSV / JSON 导出。
+在 Windows 本地运行。填入 Clash / Mihomo YAML 订阅后，逐个节点请求未登录的 Gemini 页面，显示 `CHN`、`TWN`、`USA` 等地区标记，以及出口 IPv4、IP 类型和纯净度风险分。支持多份订阅、名称筛选、并发检测、取消、复制候选节点和 CSV / JSON 导出。
 
 **这是地区初筛工具。非 CHN 只表示当前页面的地区标记，不代表已验证 Google 账号能对话或生成内容。**
 
@@ -11,7 +11,7 @@
 3. 程序会自动寻找 Mihomo。已安装 Clash Verge 的电脑可以选择其安装目录里的 `verge-mihomo.exe`。未安装的电脑可从 [Mihomo 官方 Releases](https://github.com/MetaCubeX/mihomo/releases) 获取适合本机架构的内核，解压成 `mihomo.exe` 放在本程序旁边，或点“选择”指定。发行包不附带内核。
 4. 下载订阅需要代理时，勾选“订阅下载代理”。支持 HTTP / HTTPS 代理，本机示例为 `http://127.0.0.1:7897`；没有运行这个代理时请取消勾选，或改成实际端口。
 5. 名称筛选留空会测全部节点。只测台湾可填 `TW|台湾`，只测固定线路可填 `Fixed`。这是不区分大小写的正则表达式。
-6. 点击“开始检测”。默认并发 3、单次页面请求超时 20 秒。可以筛选“非 CHN 候选”“仅 CHN”“未知 / 失败”，双击一行复制，或导出全部已完成结果。
+6. 点击“开始检测”。默认并发 3、单次页面请求超时 20 秒，默认开启“检测 IP 类型与纯净度（IPPure）”；只需要地区时可取消勾选。可以筛选“非 CHN 候选”“仅 CHN”“未知 / 失败”，双击一行复制，或导出全部已完成结果。
 
 建议先筛选少量节点验证，再检测完整订阅。每个节点会下载 Gemini 页面，节点很多时会消耗时间和订阅流量。避免短时间高并发反复请求，以免触发 Google 流量验证。
 
@@ -29,13 +29,29 @@ Google 的这个地区标记不是公开稳定 API。当前识别的是 HTML 中
 
 出口 IPv4 来自 `api.ipify.org`，**不等于 Gemini 必然看见同一个地址**。上游代理可能按目的地分流、使用 IPv6、负载均衡或更换出口。账号所属地区、年龄、组织权限等也不在本工具验证范围内。每次检测都是当时的快照。
 
+## IP 类型与纯净度
+
+通过每个节点自己的代理请求 [IPPure 我的 IP 信息 API](https://ippure.com/MyIP-Info-API.html)，无需填写 API Key。接口识别本次请求的出口，因此表格单独显示 **IPPure IP**，类型和风险分均对应这个地址。它与 ipify 的出口 IPv4 不同时，会在行详情中提示。
+
+IPPure 检测固定使用 **IPv4 目标连接**：先通过该节点向 Google Public DNS 查询接口域名的 A 记录，再通过同一节点连接此 IPv4，保留原域名的 Host、TLS SNI 和证书校验。这样可避免上游代理优先使用 IPv6 导致类型、风险分大量缺失；仅在本地内核禁用 IPv6 并不能约束上游代理的域名解析。解析失败会单独报错，不会改用本机直连或悄悄退回 IPv6，也不会修改系统 IPv6 设置。
+
+| 新增结果 | 含义 |
+| --- | --- |
+| 住宅 IP / 机房 IP | 接口 `isResidential` 的分类。缺失或异常时显示“未知类型”。 |
+| 原生 IP / 广播 IP | 接口 `isBroadcast` 的分类；`true` 为广播，`false` 为原生，缺失时显示“属性未知”。 |
+| 纯净度风险分 | 原始 `fraudScore`，范围 **0–100，越低越纯净**。0 分是有效分数；未知、未检测和查询失败均不会按 0 分处理。点击表头可按数值排序。 |
+
+选择一行还可查看 IPPure 的国家、地区、城市、ASN 和机构；搜索支持 IP、住宅 / 机房、原生 / 广播、国家和机构。横向滚动表格可查看全部列，复制结果和 CSV / JSON 导出也包含 IP 信息；JSON 的新增字段位于每条结果的 `ip_quality` 对象中。
+
+IPPure 的 DNS 解析和 API 请求合计最长 8 秒（不超过设置的单次超时），不自动重试。限流、超时或格式异常会单独说明，不会覆盖 Gemini 地区结果；Gemini 请求失败时也会继续尝试 IP 查询。[IPPure 说明](https://ippure.com/faq.html)指出 IPv6 不计算风险分；若接口仍返回 IPv6，会明确显示“IPv6 无评分”。该接口仍处于测试阶段，字段可能变化。IP 类型和风险分是第三方参考信息，不保证某个平台的账号可用性。
+
 ## 隔离和隐私
 
 - 每次启动一个自己的临时 Mihomo 进程，每个节点有固定独立的 HTTP 监听；监听仅绑定 `127.0.0.1`，并使用随机认证密码。
 - 只提取订阅里的 `proxies`，不执行订阅的规则、脚本、控制器设置或远程 provider。不会修改现有 Clash / OpenClash 配置、系统代理、路由器设置或当前选中的节点。
 - 请求不读取系统代理环境变量，不会在节点失败后自动退回电脑当前的 HTTP 代理。操作系统级 TUN / VPN 仍可能接管底层连接；需要严格比较出口时，请确保这些工具的路由符合预期。
 - 订阅链接不保存到设置、日志或导出报告。节点凭据只在内存和临时内核配置中使用；正常结束、取消或关闭窗口时会停止自己的内核并删除临时配置。请正常关闭；强制结束进程或断电不保证清理。
-- 程序会直接向订阅服务商下载订阅，向 Google 和 ipify 发检测请求；没有自建上传服务器。CSV / JSON 含节点名称、地区和出口 IP，分享前请自行检查这些信息。
+- 程序会直接向订阅服务商下载订阅，通过各节点向 Google、ipify 和 IPPure（启用时）发检测请求；IPPure 启用时还会通过各节点向 Google Public DNS 查询固定接口域名的 IPv4 地址。没有自建上传服务器。CSV / JSON 含节点名称、地区、出口 IP 和 IP 类型 / 风险信息，分享前请自行检查这些信息。
 
 ## 支持范围
 
@@ -65,6 +81,8 @@ python -m gemini_checker --subscription-file .\subscription.yaml --filter "TW|�
 
 可以重复传入 `--subscription-file` 或 `--url`；订阅下载代理用 `--download-proxy http://127.0.0.1:7897`；内核路径用 `--core "D:\Clash Verge\verge-mihomo.exe"`。按 Ctrl+C 会取消检测并清理内核，已完成结果仍会导出。
 
+命令行同样默认检测 IP 类型与纯净度，添加 `--skip-ip-quality` 可跳过 IPPure 查询。
+
 ## 开发验证和打包
 
 ```powershell
@@ -73,6 +91,6 @@ python -m pytest -q
 python -m PyInstaller --noconfirm --onefile --windowed --name GeminiNodeChecker --distpath release --workpath build/pyinstaller --specpath build run_gui.pyw
 ```
 
-测试包括真实 Mihomo 与两个受控本地上游的端到端路由隔离、取消与资源清理、同名节点、保守地区分类、令牌错误信息脱敏、CSV 公式处理。找不到 Mihomo 时，两项内核集成测试会跳过，其他测试仍运行。
+测试包括真实 Mihomo 与两个受控本地上游的端到端路由隔离（含 IPPure 查询）、取消与资源清理、同名节点、保守地区分类、IPPure 零分 / 缺失字段 / 无效数据 / IPv6、接口失败独立处理、令牌错误信息脱敏、CSV 公式处理。找不到 Mihomo 时，两项内核集成测试会跳过，其他测试仍运行。
 
 Mihomo 监听器的固定 `proxy` 字段参见 [官方文档](https://wiki.metacubex.one/config/inbound/listeners/)。

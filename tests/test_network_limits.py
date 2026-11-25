@@ -34,13 +34,14 @@ def trickle_server():
 
 
 def test_page_deadline_interrupts_continuous_slow_stream():
-    from gemini_checker.models import Node
-    from gemini_checker.scanner import ProbeEndpoints, probe_node
+    from gemini_checker.network import NetworkTimeout, fetch
     with trickle_server() as url:
         started = time.monotonic()
-        result = probe_node(Node("test", "test", "test", {}), "", 0.25, threading.Event(), ProbeEndpoints(url, url))
+        # Time the page request itself: probe_node also runs independent IP
+        # requests now, each with its own deadline.
+        with pytest.raises(NetworkTimeout):
+            fetch(url, total_timeout=0.25, cancel=threading.Event())
         assert time.monotonic() - started < 1.2
-        assert result.status == "error"
 
 
 def test_subscription_cancellation_interrupts_slow_stream():

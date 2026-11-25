@@ -19,6 +19,7 @@ def main():
     parser.add_argument("--filter", default="", help="按名称正则筛选，例如 TW|台湾")
     parser.add_argument("--workers", type=int, default=3)
     parser.add_argument("--timeout", type=float, default=20)
+    parser.add_argument("--skip-ip-quality", action="store_true", help="跳过默认启用的 IPPure IP 类型与纯净度查询")
     parser.add_argument("--output", default="gemini-results.json", help="导出 .json 或 .csv")
     args = parser.parse_args()
     if args.gui or (not args.url and not args.subscription_file):
@@ -48,9 +49,13 @@ def main():
 
             def on_result(result):
                 results.append(result)
-                print(f"[{len(results)}/{len(nodes)}] {result.name} | {result.label} | {result.region or '-'} | {result.exit_ipv4 or '-'}", flush=True)
+                quality = result.ip_quality
+                print(f"[{len(results)}/{len(nodes)}] {result.name} | {result.label} | {result.region or '-'} | "
+                      f"ipify {result.exit_ipv4 or '-'} | IPPure {quality.ip or '-'} | "
+                      f"{quality.type_label} / {quality.native_label} | 风险分 {quality.score_label}（越低越纯净）", flush=True)
 
-            run_scan(nodes, args.core, cancel, on_result, args.workers, args.timeout, print)
+            run_scan(nodes, args.core, cancel, on_result, args.workers, args.timeout, print,
+                     check_ip_quality=not args.skip_ip_quality)
         except (ValueError, SubscriptionError, CoreError) as error:
             error_message.append(str(error))
         except (OSError, UnicodeError):

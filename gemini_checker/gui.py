@@ -217,6 +217,7 @@ class MainWindow(QMainWindow):
             self.pattern_edit,
             self.workers_spin,
             self.timeout_spin,
+            self.ip_quality_check,
             *self.preset_buttons,
         ]
 
@@ -237,7 +238,7 @@ class MainWindow(QMainWindow):
         title_col.setContentsMargins(0, 0, 0, 0)
         title = QLabel("Gemini 节点地区检测")
         title.setObjectName("AppTitle")
-        subtitle = QLabel("逐节点独立内核隔离 · 地区标记初筛 · 出口 IPv4 查询")
+        subtitle = QLabel("逐节点独立内核隔离 · 地区标记初筛 · IP 类型与纯净度")
         subtitle.setObjectName("AppSubtitle")
         title_col.addWidget(title)
         title_col.addWidget(subtitle)
@@ -405,6 +406,15 @@ class MainWindow(QMainWindow):
         preset_row.addStretch(1)
         cfg_layout.addLayout(preset_row)
 
+        self.ip_quality_check = QCheckBox("检测 IP 类型与纯净度（IPPure）")
+        self.ip_quality_check.setChecked(True)
+        self.ip_quality_check.setToolTip("通过每个节点固定使用 IPv4 查询 IPPure，解析和查询合计最长 8 秒；失败不影响 Gemini 地区结果。")
+        cfg_layout.addWidget(self.ip_quality_check)
+        quality_hint = QLabel("风险分 0–100，越低越纯净；住宅 / 机房、原生 / 广播属性仅供参考")
+        quality_hint.setObjectName("MutedText")
+        quality_hint.setWordWrap(True)
+        cfg_layout.addWidget(quality_hint)
+
         # Concurrency & Timeout
         num_row = QHBoxLayout()
         num_row.setSpacing(12)
@@ -531,7 +541,7 @@ class MainWindow(QMainWindow):
         toolbar.addWidget(seg_frame)
 
         self.search_edit = QLineEdit()
-        self.search_edit.setPlaceholderText("搜索节点、地区、IP…")
+        self.search_edit.setPlaceholderText("搜索节点、IP、住宅 / 机房…")
         self.search_edit.setClearButtonEnabled(True)
         self.search_edit.setMinimumWidth(140)
         self.search_edit.textChanged.connect(self.refresh_table)
@@ -568,8 +578,13 @@ class MainWindow(QMainWindow):
         empty_layout.addWidget(self.empty_title)
         empty_layout.addWidget(self.empty_sub)
 
-        self.table = QTableWidget(0, 6)
-        self.table.setHorizontalHeaderLabels(["来源", "节点名称", "检测结果", "地区", "出口 IPv4", "耗时"])
+        self.table = QTableWidget(0, 9)
+        self.table.setHorizontalHeaderLabels(["来源", "节点名称", "检测结果", "地区", "IP 类型 / 属性",
+                                             "纯净度风险分 ↓", "出口 IPv4", "IPPure IP", "耗时"])
+        self.table.horizontalHeaderItem(4).setToolTip("IPPure 的住宅 / 机房及原生 / 广播分类，缺失字段显示未知。")
+        self.table.horizontalHeaderItem(5).setToolTip("IPPure 原始风险分 0–100，越低越纯净。点击按数值排序；未知不代表低风险。")
+        self.table.horizontalHeaderItem(6).setToolTip("ipify 观察到的出口 IPv4，与 IPPure 或 Gemini 所见出口可能不同。")
+        self.table.horizontalHeaderItem(7).setToolTip("IPPure 观察到的出口 IP；类型和风险分对应此地址。")
         self.table.setAlternatingRowColors(True)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -590,16 +605,24 @@ class MainWindow(QMainWindow):
         header = self.table.horizontalHeader()
         header.setHighlightSections(False)
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
         header.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
         header.setSectionResizeMode(4, QHeaderView.ResizeMode.Interactive)
         header.setSectionResizeMode(5, QHeaderView.ResizeMode.Interactive)
-        self.table.setColumnWidth(0, 74)
+        header.setSectionResizeMode(6, QHeaderView.ResizeMode.Interactive)
+        header.setSectionResizeMode(7, QHeaderView.ResizeMode.Interactive)
+        header.setSectionResizeMode(8, QHeaderView.ResizeMode.Interactive)
+        header.setStretchLastSection(True)
+        self.table.setColumnWidth(0, 60)
+        self.table.setColumnWidth(1, 140)
         self.table.setColumnWidth(2, 195)
-        self.table.setColumnWidth(3, 76)
-        self.table.setColumnWidth(4, 138)
-        self.table.setColumnWidth(5, 76)
+        self.table.setColumnWidth(3, 64)
+        self.table.setColumnWidth(4, 150)
+        self.table.setColumnWidth(5, 132)
+        self.table.setColumnWidth(6, 138)
+        self.table.setColumnWidth(7, 138)
+        self.table.setColumnWidth(8, 76)
 
         self.table_stack.addWidget(empty_widget)
         self.table_stack.addWidget(self.table)
@@ -619,6 +642,7 @@ class MainWindow(QMainWindow):
         self.detail_label = QLabel("选择一行查看详细说明；双击或按 Ctrl+C 复制该行，右键查看更多操作。")
         self.detail_label.setObjectName("MutedText")
         self.detail_label.setWordWrap(True)
+        self.detail_label.setTextFormat(Qt.TextFormat.PlainText)
         self.detail_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
 
         self.toast_label = QLabel("")
@@ -837,6 +861,7 @@ class MainWindow(QMainWindow):
         pattern = self.pattern_edit.text()
         workers = self.workers_spin.value()
         timeout = float(self.timeout_spin.value())
+        check_ip_quality = self.ip_quality_check.isChecked()
 
         try:
             if not urls and not files:
@@ -867,10 +892,10 @@ class MainWindow(QMainWindow):
         self._append_log("开始新一轮检测。订阅链接不会写入日志或报告。")
 
         proxy = self.proxy_edit.text().strip() if self.proxy_check.isChecked() else ""
-        args = (urls, files, core_path, proxy, pattern, workers, timeout)
+        args = (urls, files, core_path, proxy, pattern, workers, timeout, check_ip_quality)
         threading.Thread(target=self._worker, args=args, daemon=True).start()
 
-    def _worker(self, urls, files, core, proxy, pattern, workers, timeout) -> None:
+    def _worker(self, urls, files, core, proxy, pattern, workers, timeout, check_ip_quality) -> None:
         try:
             nodes = []
             sources = [("url", value) for value in urls] + [("file", value) for value in files]
@@ -907,6 +932,7 @@ class MainWindow(QMainWindow):
                 workers,
                 timeout,
                 lambda msg: self.bridge.log.emit(msg),
+                check_ip_quality=check_ip_quality,
             )
         except (CoreError, ValueError) as error:
             self.bridge.error.emit(str(error))
@@ -978,7 +1004,10 @@ class MainWindow(QMainWindow):
 
         query = self.search_edit.text().strip().lower()
         if query:
-            haystack = f"{result.source} {result.name} {result.label} {result.region} {result.exit_ipv4}".lower()
+            quality = result.ip_quality
+            haystack = (f"{result.source} {result.name} {result.label} {result.region} {result.exit_ipv4} "
+                        f"{quality.ip} {quality.type_label} {quality.native_label} {quality.country} "
+                        f"{quality.country_code} {quality.region} {quality.city} {quality.asn} {quality.organization}").lower()
             return query in haystack
         return True
 
@@ -1012,12 +1041,33 @@ class MainWindow(QMainWindow):
         time_item.setFont(mono_font)
         time_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
 
+        quality = result.ip_quality
+        quality_ip = QTableWidgetItem(quality.ip or "—")
+        quality_ip.setFont(mono_font)
+        type_text = f"{quality.type_label} / {quality.native_label}" if quality.ip else quality.score_label
+        type_item = QTableWidgetItem(type_text)
+        type_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+        score_item = NumericTableItem(quality.score_label)
+        score_item.setData(NumericTableItem.SORT_ROLE, quality.fraud_score if quality.fraud_score is not None else 101)
+        score_item.setFont(mono_font)
+        score_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+        quality_tip = f"IPPure IP：{quality.ip or '未知'}\n风险分 0–100，越低越纯净。"
+        if quality.detail:
+            quality_tip += f"\n{quality.detail}"
+        if quality.ip and result.exit_ipv4 and quality.ip != result.exit_ipv4:
+            quality_tip += "\nIPPure 与 ipify 出口不同；类型和风险分仅对应 IPPure IP。"
+        for item in (quality_ip, type_item, score_item):
+            item.setToolTip(quality_tip)
+
         self.table.setItem(row, 0, source_item)
         self.table.setItem(row, 1, name_item)
         self.table.setItem(row, 2, status_item)
         self.table.setItem(row, 3, region_item)
-        self.table.setItem(row, 4, ip_item)
-        self.table.setItem(row, 5, time_item)
+        self.table.setItem(row, 4, type_item)
+        self.table.setItem(row, 5, score_item)
+        self.table.setItem(row, 6, ip_item)
+        self.table.setItem(row, 7, quality_ip)
+        self.table.setItem(row, 8, time_item)
 
     def refresh_table(self) -> None:
         sorting = self.table.isSortingEnabled()
@@ -1097,11 +1147,21 @@ class MainWindow(QMainWindow):
         if result.region:
             meta_parts.append(f"地区 {result.region}")
         if result.exit_ipv4:
-            meta_parts.append(f"IP {result.exit_ipv4}")
+            meta_parts.append(f"ipify {result.exit_ipv4}")
+        quality = result.ip_quality
+        quality_detail = quality.detail
+        if quality.ip:
+            meta_parts.extend([f"IPPure {quality.ip}", quality.type_label, quality.native_label,
+                               f"风险分 {quality.score_label}（越低越纯净）"])
+            meta_parts.extend(part for part in [quality.country, quality.region, quality.city,
+                                                f"AS{quality.asn}" if quality.asn is not None else "",
+                                                quality.organization] if part)
+            if result.exit_ipv4 and quality.ip != result.exit_ipv4:
+                quality_detail += " IPPure 与 ipify 出口不同；类型和风险分仅对应 IPPure IP。"
         if result.checked_at:
             meta_parts.append(result.checked_at)
         meta = f" [{' · '.join(meta_parts)}]" if meta_parts else ""
-        self.detail_label.setText(f"{result.name}{meta}：{result.detail}")
+        self.detail_label.setText(f"{result.name}{meta}：{result.detail} {quality_detail}".strip())
 
     def _show_table_menu(self, pos) -> None:
         index = self.table.indexAt(pos)
@@ -1138,12 +1198,17 @@ class MainWindow(QMainWindow):
         result = self._selected_result()
         if result is None:
             return
-        line = f"{result.source}\t{result.name}\t{result.label}\t{result.region}\t{result.exit_ipv4}"
+        quality = result.ip_quality
+        line = (f"{result.source}\t{result.name}\t{result.label}\t{result.region}\t{result.exit_ipv4}\t"
+                f"{quality.ip}\t{quality.type_label}\t{quality.native_label}\t"
+                f"风险分 {quality.score_label}（越低越纯净）")
         self._copy_text(line, "已复制所选节点结果")
 
     def copy_candidates(self) -> None:
         candidates = [
-            f"{r.source}\t{r.name}\t{r.region}\t{r.exit_ipv4}"
+            (f"{r.source}\t{r.name}\t{r.region}\t{r.exit_ipv4}\t{r.ip_quality.ip}\t"
+             f"{r.ip_quality.type_label}\t{r.ip_quality.native_label}\t"
+             f"风险分 {r.ip_quality.score_label}（越低越纯净）")
             for r in self.results
             if r.status == "candidate"
         ]

@@ -20,7 +20,10 @@ def fake_upstream(region, ip):
             self.end_headers()
 
         def do_GET(self):
-            if "ipify" in self.path or "ipify" in self.headers.get("Host", ""):
+            if "ippure" in self.path or "ippure" in self.headers.get("Host", ""):
+                payload = json.dumps({"ip": ip, "fraudScore": 0 if region == "TWN" else 75,
+                                      "isResidential": region == "TWN", "isBroadcast": region != "TWN"}).encode()
+            elif "ipify" in self.path or "ipify" in self.headers.get("Host", ""):
                 payload = json.dumps({"ip": ip}).encode()
             else:
                 payload = f'<title>Google Gemini</title>,2,1,200,"{region}"'.encode()
@@ -61,13 +64,17 @@ def test_actual_core_routes_each_listener_to_its_assigned_node_and_cleans_up(cor
     with fake_upstream("TWN", "203.0.113.10") as port1, fake_upstream("CHN", "203.0.113.20") as port2:
         nodes = [Node(str(i), "Same Name", "测试订阅", {"type": "http", "server": "127.0.0.1", "port": port})
                  for i, port in enumerate([port1, port2])]
-        endpoints = ProbeEndpoints("http://gemini.google.com/app", "http://api.ipify.org/?format=json")
+        endpoints = ProbeEndpoints("http://gemini.google.com/app", "http://api.ipify.org/?format=json",
+                                   "http://my.ippure.com/v1/info")
         with IsolatedCore(core_path, nodes, threading.Event()) as core:
             process, temp_path = core.process, Path(core.workdir)
             ports = list(core.ports.values())
             results = [probe_node(node, core.proxy_url(node), 5, threading.Event(), endpoints) for node in nodes]
             assert [(r.status, r.region, r.exit_ipv4) for r in results] == [
                 ("candidate", "TWN", "203.0.113.10"), ("chn", "CHN", "203.0.113.20")]
+            assert [(r.ip_quality.ip, r.ip_quality.fraud_score, r.ip_quality.is_residential,
+                     r.ip_quality.is_broadcast) for r in results] == [
+                         ("203.0.113.10", 0, True, False), ("203.0.113.20", 75, False, True)]
             assert process.poll() is None
         assert process.poll() is not None
         assert not temp_path.exists()
@@ -89,7 +96,8 @@ def test_cancel_after_first_result_stops_scan_and_owned_core(core_path):
             cancel.set()
 
         run_scan(nodes, core_path, cancel, on_result, workers=1,
-                 endpoints=ProbeEndpoints("http://gemini.google.com/app", "http://api.ipify.org/"))
+                 endpoints=ProbeEndpoints("http://gemini.google.com/app", "http://api.ipify.org/",
+                                           "http://my.ippure.com/v1/info"))
         assert results
         assert len(results) < len(nodes)
 
