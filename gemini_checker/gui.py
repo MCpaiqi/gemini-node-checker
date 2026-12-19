@@ -361,7 +361,7 @@ class MainWindow(QMainWindow):
         cfg_layout.addWidget(cfg_title)
 
         # Mihomo core
-        core_lbl = QLabel("Mihomo 内核")
+        core_lbl = QLabel("Mihomo 内核（自动识别）")
         core_lbl.setObjectName("FieldLabel")
         cfg_layout.addWidget(core_lbl)
 

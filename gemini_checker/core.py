@@ -26,19 +26,34 @@ class ScanCancelled(Exception):
 def discover_core() -> str:
     executable = Path(sys.executable).resolve()
     roots = [executable.parent, *executable.parents[:3], Path(__file__).resolve().parent.parent]
-    names = ("mihomo.exe", "verge-mihomo.exe", "mihomo", "verge-mihomo")
+    names = (
+        "mihomo.exe", "verge-mihomo.exe", "mihomo", "mihomo-alpha",
+        "verge-mihomo", "verge-mihomo-alpha", "clash-meta",
+        "clash-darwin-arm64", "clash-darwin-amd64",
+    )
     candidates = [root / sub / name for root in roots for sub in ("", "bin") for name in names]
     for name in ("mihomo", "verge-mihomo"):
         found = shutil.which(name)
         if found:
             candidates.append(Path(found))
+    for apps_root in (Path("/Applications"), Path.home() / "Applications"):
+        if apps_root.is_dir():
+            for bundle in apps_root.glob("*.app"):
+                for relative_dir in (
+                    Path("Contents/MacOS"),
+                    Path("Contents/Resources"),
+                    Path("Contents/Resources/resources"),
+                ):
+                    candidates.extend(bundle / relative_dir / name for name in names)
     candidates.extend([
         Path.home() / ".local/bin/mihomo",
         Path.home() / ".local/bin/verge-mihomo",
         Path("/opt/homebrew/bin/mihomo"),
         Path("/usr/local/bin/mihomo"),
-        Path("/Applications/Clash Verge.app/Contents/Resources/verge-mihomo"),
-        Path.home() / "Applications/Clash Verge.app/Contents/Resources/verge-mihomo",
+        Path("/Applications/Clash Verge.app/Contents/MacOS/verge-mihomo"),
+        Path("/Applications/Clash Verge.app/Contents/MacOS/verge-mihomo-alpha"),
+        Path.home() / "Applications/Clash Verge.app/Contents/MacOS/verge-mihomo",
+        Path.home() / "Applications/Clash Verge.app/Contents/MacOS/verge-mihomo-alpha",
         Path(r"D:\clash-verge\Clash Verge\verge-mihomo.exe"),
         Path(os.environ.get("LOCALAPPDATA", "")) / "Programs/Clash Verge/verge-mihomo.exe",
         Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Clash Verge/verge-mihomo.exe",

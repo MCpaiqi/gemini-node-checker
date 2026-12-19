@@ -16,7 +16,7 @@
 ## 直接使用 macOS 程序
 
 1. 下载 GitHub Release 中的 `GeminiNodeChecker-macos-arm64.zip`，解压后将 `GeminiNodeChecker.app` 拖到“应用程序”文件夹，再双击启动。该版本面向 Apple Silicon Mac。
-2. 从 [Mihomo 官方 Releases](https://github.com/MetaCubeX/mihomo/releases) 下载适合 macOS 和本机架构的 `mihomo`，解压后在程序的“Mihomo 内核”一栏选择它。也可以把可执行文件放到 `~/.local/bin/mihomo`，程序会自动尝试寻找。发行包不附带内核。
+2. 程序会自动尝试识别 PATH、`~/.local/bin`、Clash Verge 应用包和常见的 Mihomo 安装位置。如果没有找到，再从 [Mihomo 官方 Releases](https://github.com/MetaCubeX/mihomo/releases) 下载适合 macOS 和本机架构的 `mihomo`，在程序的“Mihomo 内核”一栏选择它。发行包不附带内核。
 3. 首次打开时，macOS 可能提示无法验证开发者。请在“系统设置 → 隐私与安全性”中允许打开，或在 Finder 中右键应用并选择“打开”。发行包使用 PyInstaller 的 ad-hoc 签名，没有 Apple 公证。
 
 建议先筛选少量节点验证，再检测完整订阅。每个节点会下载 Gemini 页面，节点很多时会消耗时间和订阅流量。避免短时间高并发反复请求，以免触发 Google 流量验证。
