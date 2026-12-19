@@ -82,3 +82,13 @@ def test_ipify_fallback_is_identified_and_failed_quality_stays_failed(window):
     assert "ipify" in window.table.item(0, column(window, "出口 IPv4")).toolTip()
     assert window.table.item(0, column(window, "纯净度风险分")).text() == "查询失败"
     assert window.table.item(0, column(window, "Gemini 地区")).text() == "页面受限"
+
+
+def test_auto_detect_core_button_populates_core_path(window, monkeypatch, tmp_path):
+    fake_core = tmp_path / "verge-mihomo.exe"
+    fake_core.write_bytes(b"core")
+    monkeypatch.setattr("gemini_checker.gui.discover_core", lambda: str(fake_core))
+    window.core_edit.setText("")
+    window.auto_detect_core()
+    assert window.core_edit.text() == str(fake_core)
+    assert "已就绪" in window.core_badge_btn.text()

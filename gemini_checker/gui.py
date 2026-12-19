@@ -220,6 +220,7 @@ class MainWindow(QMainWindow):
             self.import_btn,
             self.clear_files_btn,
             self.core_edit,
+            self.auto_detect_core_btn,
             self.browse_core_btn,
             self.proxy_check,
             self.proxy_edit,
@@ -258,7 +259,7 @@ class MainWindow(QMainWindow):
 
         self.core_badge_btn = QPushButton("内核状态")
         self.core_badge_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.core_badge_btn.setToolTip("点击选择 Mihomo 内核可执行文件")
+        self.core_badge_btn.setToolTip("点击选择 Clash / Mihomo 内核可执行文件")
         self.core_badge_btn.clicked.connect(self.choose_core)
         layout.addWidget(self.core_badge_btn)
 
@@ -360,8 +361,8 @@ class MainWindow(QMainWindow):
         cfg_title.setObjectName("SectionTitle")
         cfg_layout.addWidget(cfg_title)
 
-        # Mihomo core
-        core_lbl = QLabel("Mihomo 内核（自动识别）")
+        # Clash / Mihomo core
+        core_lbl = QLabel("Clash / Mihomo 内核（自动识别）")
         core_lbl.setObjectName("FieldLabel")
         cfg_layout.addWidget(core_lbl)
 
@@ -369,13 +370,18 @@ class MainWindow(QMainWindow):
         core_row.setSpacing(6)
         self.core_edit = QLineEdit(discover_core())
         self.core_edit.setPlaceholderText(
-            "选择 mihomo / verge-mihomo" if os.name != "nt" else "选择 mihomo.exe / verge-mihomo.exe"
+            "选择 mihomo / verge-mihomo" if os.name != "nt" else "自动识别或选择 mihomo.exe / verge-mihomo.exe"
         )
         self.core_edit.textChanged.connect(self._refresh_core_badge)
+        self.auto_detect_core_btn = QPushButton("自动识别")
+        self.auto_detect_core_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.auto_detect_core_btn.setToolTip("自动查找本机安装的 Clash / Mihomo 内核")
+        self.auto_detect_core_btn.clicked.connect(self.auto_detect_core)
         self.browse_core_btn = QPushButton("浏览…")
         self.browse_core_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.browse_core_btn.clicked.connect(self.choose_core)
         core_row.addWidget(self.core_edit, 1)
+        core_row.addWidget(self.auto_detect_core_btn)
         core_row.addWidget(self.browse_core_btn)
         cfg_layout.addLayout(core_row)
 
@@ -725,11 +731,11 @@ class MainWindow(QMainWindow):
         ok = bool(path) and Path(path).is_file()
         if ok:
             self.core_badge_btn.setObjectName("CoreBadgeOk")
-            self.core_badge_btn.setText("● Mihomo 内核已就绪")
+            self.core_badge_btn.setText("● Clash / Mihomo 已就绪")
             self.core_badge_btn.setToolTip(path)
         else:
             self.core_badge_btn.setObjectName("CoreBadgeMissing")
-            self.core_badge_btn.setText("● 未找到 Mihomo 内核")
+            self.core_badge_btn.setText("● 未找到 Clash / Mihomo 内核")
         self.core_badge_btn.style().unpolish(self.core_badge_btn)
         self.core_badge_btn.style().polish(self.core_badge_btn)
 
@@ -837,12 +843,22 @@ class MainWindow(QMainWindow):
             self.file_chips_layout.addWidget(row)
         self.file_chips_container.setVisible(True)
 
+    def auto_detect_core(self) -> None:
+        if self.running:
+            return
+        detected = discover_core()
+        if detected:
+            self.core_edit.setText(detected)
+            self._show_toast(f"已自动识别内核：{Path(detected).name}")
+        else:
+            self._show_toast("未找到 Clash / Mihomo 内核，请点击“浏览…”手动选择")
+
     def choose_core(self) -> None:
         if self.running:
             return
         path, _ = QFileDialog.getOpenFileName(
             self,
-            "选择 Mihomo 内核",
+            "选择 Clash / Mihomo 内核",
             "",
             "Windows 程序 (*.exe);;所有文件 (*.*)" if os.name == "nt" else "可执行文件 (*);;所有文件 (*.*)",
         )

@@ -8,7 +8,7 @@
 
 1. 双击 `GeminiNodeChecker.exe`，无需安装 Python，也不需要管理员权限。
 2. 在“订阅链接”里粘贴链接，每行一条。请使用服务商提供的 **Clash / Clash Meta / Mihomo 格式**。也可以导入下载好的 `.yaml` / `.yml`。
-3. 程序会自动寻找 Mihomo。已安装 Clash Verge 的电脑可以选择其安装目录里的 `verge-mihomo.exe`。未安装的电脑可从 [Mihomo 官方 Releases](https://github.com/MetaCubeX/mihomo/releases) 获取适合本机架构的内核，解压成 `mihomo.exe` 放在本程序旁边，或点“选择”指定。发行包不附带内核。
+3. 程序会自动识别本机已安装的 Clash / Mihomo 内核（支持 Clash Verge / Clash Verge Rev、Mihomo Party / Clash Party、Clash Nyanpasu、FlClash、Clash for Windows、Scoop / Chocolatey、`PATH`、程序同级及 `bin/` 目录、Windows 卸载注册表自定义安装路径，以及 `GEMINI_NODE_CHECKER_CORE` / `CLASH_CORE` / `MIHOMO_CORE` 环境变量），也可以随时点击“自动识别”或“浏览…”指定。未安装的电脑可从 [Mihomo 官方 Releases](https://github.com/MetaCubeX/mihomo/releases) 获取适合本机架构的内核，解压成 `mihomo.exe` 放在本程序旁边。发行包不附带内核。
 4. 下载订阅需要代理时，展开“订阅下载代理”设置并勾选。支持 HTTP / HTTPS 代理，本机示例为 `http://127.0.0.1:7897`；没有运行这个代理时请取消勾选，或改成实际端口。
 5. 名称筛选留空会测全部节点。只测台湾可填 `TW|台湾`，只测固定线路可填 `Fixed`。这是不区分大小写的正则表达式。下方国家快捷按钮支持多选，再次点击可移除；选择快捷按钮会替换自定义正则。
 6. 点击“开始检测”。默认并发 3、单次页面请求超时 20 秒，默认开启“IP 类型与纯净度（IPPure IPv4）”；只需要地区时可取消勾选。可以筛选“非 CHN 候选”“仅 CHN”“未知 / 失败”，双击或按 Enter 查看节点详情，按 Ctrl+C 复制所选结果，或通过“导出 CSV / JSON”菜单导出全部已完成结果。
@@ -94,8 +94,10 @@ python -m gemini_checker --subscription-file .\subscription.yaml --filter "TW|�
 ```powershell
 python -m pip install pytest pyinstaller
 python -m pytest -q
-python -m PyInstaller --noconfirm --onefile --windowed --name GeminiNodeChecker --distpath release --workpath build/pyinstaller --specpath build run_gui.pyw
+powershell -ExecutionPolicy Bypass -File .\scripts\build_windows.ps1
 ```
+
+脚本会在 `release/` 下生成 `GeminiNodeChecker.exe`、`GeminiNodeChecker-windows-x64.zip` 及 `SHA256SUMS.txt`。
 
 在 macOS 上可以使用仓库里的脚本构建应用包。脚本会优先使用已安装 PyInstaller 的 `python3.12` 或 `python3`，也可以通过 `PYTHON` 指定解释器：
 

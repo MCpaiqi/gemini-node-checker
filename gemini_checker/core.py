@@ -23,19 +23,214 @@ class ScanCancelled(Exception):
     pass
 
 
-def discover_core() -> str:
-    executable = Path(sys.executable).resolve()
-    roots = [executable.parent, *executable.parents[:3], Path(__file__).resolve().parent.parent]
-    names = (
-        "mihomo.exe", "verge-mihomo.exe", "mihomo", "mihomo-alpha",
-        "verge-mihomo", "verge-mihomo-alpha", "clash-meta",
-        "clash-darwin-arm64", "clash-darwin-amd64",
+CORE_ENV_VARS = (
+    "GEMINI_NODE_CHECKER_CORE",
+    "MIHOMO_CORE",
+    "CLASH_CORE",
+    "CLASH_META_CORE",
+    "CLASH_VERGE_CORE",
+)
+
+WINDOWS_CORE_EXECUTABLE_NAMES = (
+    "mihomo.exe",
+    "mihomo-alpha.exe",
+    "verge-mihomo.exe",
+    "verge-mihomo-alpha.exe",
+    "clash-meta.exe",
+    "Clash.Meta.exe",
+    "clash-meta-windows-amd64.exe",
+    "clash-meta-windows-arm64.exe",
+    "clash.exe",
+    "clash-win64.exe",
+    "clash-windows-amd64.exe",
+    "clash-windows-arm64.exe",
+    "FlClashCore.exe",
+)
+
+POSIX_CORE_EXECUTABLE_NAMES = (
+    "mihomo",
+    "mihomo-alpha",
+    "verge-mihomo",
+    "verge-mihomo-alpha",
+    "clash-meta",
+    "clash",
+    "clash-darwin-arm64",
+    "clash-darwin-amd64",
+)
+
+CORE_EXECUTABLE_NAMES = (
+    WINDOWS_CORE_EXECUTABLE_NAMES + POSIX_CORE_EXECUTABLE_NAMES
+    if os.name == "nt"
+    else POSIX_CORE_EXECUTABLE_NAMES + WINDOWS_CORE_EXECUTABLE_NAMES
+)
+
+_WINDOWS_APP_SUBDIRS = (
+    Path(""),
+    Path("bin"),
+    Path("sidecar"),
+    Path("resources"),
+    Path("resources/bin"),
+    Path("resources/sidecar"),
+    Path("resources/app.asar.unpacked/bin"),
+    Path("resources/app.asar.unpacked/resources/sidecar"),
+    Path("resources/static/files/win"),
+    Path("resources/static/files/win/x64"),
+    Path("resources/static/files/win/amd64"),
+    Path("resources/static/files/win/arm64"),
+)
+
+_CLASH_KEYWORDS = ("clash", "mihomo", "verge", "nyanpasu", "flclash")
+
+
+def _platform_executable_names() -> tuple[str, ...]:
+    return WINDOWS_CORE_EXECUTABLE_NAMES if os.name == "nt" else POSIX_CORE_EXECUTABLE_NAMES
+
+
+def _environment_candidates() -> list[Path]:
+    paths: list[Path] = []
+    names = _platform_executable_names()
+    for variable in CORE_ENV_VARS:
+        value = os.environ.get(variable, "").strip().strip('"')
+        if not value:
+            continue
+        candidate = Path(value).expanduser()
+        if candidate.is_dir():
+            paths.extend(candidate / name for name in names)
+        else:
+            paths.append(candidate)
+    return paths
+
+
+def _expand_windows_app_dir(app_dir: Path) -> list[Path]:
+    return [app_dir / sub for sub in _WINDOWS_APP_SUBDIRS]
+
+
+def _windows_registry_install_dirs() -> list[Path]:
+    """Read Windows Uninstall registry entries for Clash/Mihomo clients without scanning disks."""
+    if os.name != "nt":
+        return []
+    try:
+        import winreg
+    except ImportError:
+        return []
+
+    roots = (
+        (winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
+        (winreg.HKEY_LOCAL_MACHINE, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
+        (winreg.HKEY_LOCAL_MACHINE, r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
     )
-    candidates = [root / sub / name for root in roots for sub in ("", "bin") for name in names]
-    for name in ("mihomo", "verge-mihomo"):
+    directories: list[Path] = []
+    for hive, subkey_path in roots:
+        try:
+            with winreg.OpenKey(hive, subkey_path) as key:
+                count = winreg.QueryInfoKey(key)[0]
+                for idx in range(count):
+                    try:
+                        name = winreg.EnumKey(key, idx)
+                        with winreg.OpenKey(key, name) as item:
+                            display_name = ""
+                            install_loc = ""
+                            display_icon = ""
+                            for field in ("DisplayName", "InstallLocation", "DisplayIcon"):
+                                try:
+                                    val, _ = winreg.QueryValueEx(item, field)
+                                    if isinstance(val, str):
+                                        if field == "DisplayName":
+                                            display_name = val
+                                        elif field == "InstallLocation":
+                                            install_loc = val
+                                        else:
+                                            display_icon = val
+                                except OSError:
+                                    pass
+                            haystack = f"{name} {display_name} {install_loc} {display_icon}".lower()
+                            if not any(kw in haystack for kw in _CLASH_KEYWORDS):
+                                continue
+                            if install_loc.strip():
+                                directories.extend(_expand_windows_app_dir(Path(install_loc.strip().strip('"'))))
+                            if display_icon.strip():
+                                icon_path = display_icon.split(",")[0].strip().strip('"')
+                                if icon_path:
+                                    directories.extend(_expand_windows_app_dir(Path(icon_path).parent))
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return directories
+
+
+def _windows_install_directories() -> list[Path]:
+    """Return common Clash/Mihomo installation directories without a disk scan."""
+    roots: list[Path] = []
+    for variable in ("LOCALAPPDATA", "APPDATA", "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "USERPROFILE"):
+        value = os.environ.get(variable, "").strip()
+        if value:
+            root = Path(value)
+            roots.extend((root, root / "Programs"))
+
+    app_names = (
+        "Clash Verge",
+        "Clash Verge Rev",
+        "clash-verge-rev",
+        "Mihomo Party",
+        "mihomo-party",
+        "Clash Party",
+        "clash-party",
+        "Clash Nyanpasu",
+        "clash-nyanpasu",
+        "FlClash",
+        "flclash",
+        "Clash for Windows",
+        "Clash",
+        "Mihomo",
+        "mihomo",
+    )
+    directories: list[Path] = []
+    user_profile = os.environ.get("USERPROFILE", "").strip()
+    if user_profile:
+        scoop = Path(user_profile) / "scoop"
+        directories.extend((
+            scoop / "shims",
+            scoop / "apps" / "mihomo" / "current",
+            scoop / "apps" / "clash-verge-rev" / "current",
+            scoop / "apps" / "clash-nyanpasu" / "current",
+        ))
+    program_data = os.environ.get("ProgramData", "").strip()
+    if program_data:
+        directories.append(Path(program_data) / "chocolatey" / "bin")
+
+    for root in roots:
+        for app_name in app_names:
+            directories.extend(_expand_windows_app_dir(root / app_name))
+        try:
+            for child in root.iterdir():
+                if child.is_dir() and any(kw in child.name.lower() for kw in _CLASH_KEYWORDS):
+                    directories.extend(_expand_windows_app_dir(child))
+        except OSError:
+            pass
+
+    directories.extend(_windows_registry_install_dirs())
+    directories.extend((
+        Path("D:/clash-verge/Clash Verge"),
+        Path("D:/Clash Verge"),
+        Path("C:/clash-verge/Clash Verge"),
+    ))
+    return directories
+
+
+def _core_candidates() -> list[Path]:
+    executable = Path(sys.executable).resolve()
+    names = _platform_executable_names()
+    roots = [executable.parent, *executable.parents[:3], Path(__file__).resolve().parent.parent, Path.cwd()]
+    candidates = _environment_candidates()
+    for root in roots:
+        candidates.extend(root / sub / name for sub in ("", "bin") for name in names)
+    for name in names:
         found = shutil.which(name)
         if found:
             candidates.append(Path(found))
+    for directory in _windows_install_directories():
+        candidates.extend(directory / name for name in WINDOWS_CORE_EXECUTABLE_NAMES)
     for apps_root in (Path("/Applications"), Path.home() / "Applications"):
         if apps_root.is_dir():
             for bundle in apps_root.glob("*.app"):
@@ -44,8 +239,8 @@ def discover_core() -> str:
                     Path("Contents/Resources"),
                     Path("Contents/Resources/resources"),
                 ):
-                    candidates.extend(bundle / relative_dir / name for name in names)
-    candidates.extend([
+                    candidates.extend(bundle / relative_dir / name for name in POSIX_CORE_EXECUTABLE_NAMES)
+    candidates.extend((
         Path.home() / ".local/bin/mihomo",
         Path.home() / ".local/bin/verge-mihomo",
         Path("/opt/homebrew/bin/mihomo"),
@@ -54,11 +249,23 @@ def discover_core() -> str:
         Path("/Applications/Clash Verge.app/Contents/MacOS/verge-mihomo-alpha"),
         Path.home() / "Applications/Clash Verge.app/Contents/MacOS/verge-mihomo",
         Path.home() / "Applications/Clash Verge.app/Contents/MacOS/verge-mihomo-alpha",
-        Path(r"D:\clash-verge\Clash Verge\verge-mihomo.exe"),
-        Path(os.environ.get("LOCALAPPDATA", "")) / "Programs/Clash Verge/verge-mihomo.exe",
-        Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Clash Verge/verge-mihomo.exe",
-    ])
-    return next((str(path.resolve()) for path in candidates if path.is_file()), "")
+    ))
+    return candidates
+
+
+def discover_core() -> str:
+    seen: set[str] = set()
+    for path in _core_candidates():
+        key = os.path.normcase(str(path))
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            if path.is_file():
+                return str(path.resolve())
+        except OSError:
+            continue
+    return ""
 
 
 class IsolatedCore:
