@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import Counter
 from datetime import datetime
+import os
 from pathlib import Path
 import sys
 import threading
@@ -367,7 +368,9 @@ class MainWindow(QMainWindow):
         core_row = QHBoxLayout()
         core_row.setSpacing(6)
         self.core_edit = QLineEdit(discover_core())
-        self.core_edit.setPlaceholderText("选择 mihomo.exe / verge-mihomo.exe")
+        self.core_edit.setPlaceholderText(
+            "选择 mihomo / verge-mihomo" if os.name != "nt" else "选择 mihomo.exe / verge-mihomo.exe"
+        )
         self.core_edit.textChanged.connect(self._refresh_core_badge)
         self.browse_core_btn = QPushButton("浏览…")
         self.browse_core_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -841,7 +844,7 @@ class MainWindow(QMainWindow):
             self,
             "选择 Mihomo 内核",
             "",
-            "Windows 程序 (*.exe);;所有文件 (*.*)",
+            "Windows 程序 (*.exe);;所有文件 (*.*)" if os.name == "nt" else "可执行文件 (*);;所有文件 (*.*)",
         )
         if path:
             self.core_edit.setText(path)
@@ -889,7 +892,8 @@ class MainWindow(QMainWindow):
             if not urls and not files:
                 raise ValueError("请填入至少一条订阅链接，或导入本地 YAML。")
             if not core_path or not Path(core_path).is_file():
-                raise ValueError("请选择 Mihomo 内核（例如 Clash Verge 安装目录里的 verge-mihomo.exe）。")
+                example = "Clash Verge 安装目录里的 verge-mihomo.exe" if os.name == "nt" else "mihomo 或 verge-mihomo"
+                raise ValueError(f"请选择 Mihomo 内核（例如 {example}）。")
             if not 1 <= workers <= 10 or not 3 <= timeout <= 120:
                 raise ValueError("并发应为 1–10，超时应为 3–120 秒。")
             filter_nodes([], pattern)

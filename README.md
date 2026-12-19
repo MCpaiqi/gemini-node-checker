@@ -1,6 +1,6 @@
 # Gemini 节点地区检测
 
-在 Windows 本地运行。填入 Clash / Mihomo YAML 订阅后，逐个节点请求未登录的 Gemini 页面，显示 `CHN`、`TWN`、`USA` 等地区标记，以及出口 IPv4、IP 类型和纯净度风险分。支持多份订阅、名称筛选、并发检测、取消、复制候选节点和 CSV / JSON 导出。
+在 Windows 或 macOS 本地运行。填入 Clash / Mihomo YAML 订阅后，逐个节点请求未登录的 Gemini 页面，显示 `CHN`、`TWN`、`USA` 等地区标记，以及出口 IPv4、IP 类型和纯净度风险分。支持多份订阅、名称筛选、并发检测、取消、复制候选节点和 CSV / JSON 导出。
 
 **这是地区初筛工具。非 CHN 只表示当前页面的地区标记，不代表已验证 Google 账号能对话或生成内容。**
 
@@ -12,6 +12,12 @@
 4. 下载订阅需要代理时，展开“订阅下载代理”设置并勾选。支持 HTTP / HTTPS 代理，本机示例为 `http://127.0.0.1:7897`；没有运行这个代理时请取消勾选，或改成实际端口。
 5. 名称筛选留空会测全部节点。只测台湾可填 `TW|台湾`，只测固定线路可填 `Fixed`。这是不区分大小写的正则表达式。下方国家快捷按钮支持多选，再次点击可移除；选择快捷按钮会替换自定义正则。
 6. 点击“开始检测”。默认并发 3、单次页面请求超时 20 秒，默认开启“IP 类型与纯净度（IPPure IPv4）”；只需要地区时可取消勾选。可以筛选“非 CHN 候选”“仅 CHN”“未知 / 失败”，双击或按 Enter 查看节点详情，按 Ctrl+C 复制所选结果，或通过“导出 CSV / JSON”菜单导出全部已完成结果。
+
+## 直接使用 macOS 程序
+
+1. 下载 GitHub Release 中的 `GeminiNodeChecker-macos-arm64.zip`，解压后将 `GeminiNodeChecker.app` 拖到“应用程序”文件夹，再双击启动。该版本面向 Apple Silicon Mac。
+2. 从 [Mihomo 官方 Releases](https://github.com/MetaCubeX/mihomo/releases) 下载适合 macOS 和本机架构的 `mihomo`，解压后在程序的“Mihomo 内核”一栏选择它。也可以把可执行文件放到 `~/.local/bin/mihomo`，程序会自动尝试寻找。发行包不附带内核。
+3. 首次打开时，macOS 可能提示无法验证开发者。请在“系统设置 → 隐私与安全性”中允许打开，或在 Finder 中右键应用并选择“打开”。发行包使用 PyInstaller 的 ad-hoc 签名，没有 Apple 公证。
 
 建议先筛选少量节点验证，再检测完整订阅。每个节点会下载 Gemini 页面，节点很多时会消耗时间和订阅流量。避免短时间高并发反复请求，以免触发 Google 流量验证。
 
@@ -90,6 +96,16 @@ python -m pip install pytest pyinstaller
 python -m pytest -q
 python -m PyInstaller --noconfirm --onefile --windowed --name GeminiNodeChecker --distpath release --workpath build/pyinstaller --specpath build run_gui.pyw
 ```
+
+在 macOS 上可以使用仓库里的脚本构建应用包。脚本会优先使用已安装 PyInstaller 的 `python3.12` 或 `python3`，也可以通过 `PYTHON` 指定解释器：
+
+```bash
+python3 -m pip install -r requirements.txt pyinstaller pytest
+python3 -m pytest -q
+./scripts/build_macos.sh
+```
+
+脚本会在 `release/` 下生成 `GeminiNodeChecker-macos-arm64.zip` 及对应的 SHA-256 文件。构建机是 Intel Mac 时，文件名会自动使用 `x86_64`。
 
 测试包括真实 Mihomo 与两个受控本地上游的端到端路由隔离（含 IPPure 查询）、取消与资源清理、同名节点、保守地区分类、IPPure 零分 / 缺失字段 / 无效数据 / IPv6、接口失败独立处理、令牌错误信息脱敏、CSV 公式处理。找不到 Mihomo 时，两项内核集成测试会跳过，其他测试仍运行。
 

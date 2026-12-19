@@ -24,14 +24,21 @@ class ScanCancelled(Exception):
 
 
 def discover_core() -> str:
-    roots = [Path(sys.executable).parent, Path(__file__).resolve().parent.parent]
-    candidates = [root / sub / name for root in roots for sub in ("", "bin")
-                  for name in ("mihomo.exe", "verge-mihomo.exe", "mihomo")]
+    executable = Path(sys.executable).resolve()
+    roots = [executable.parent, *executable.parents[:3], Path(__file__).resolve().parent.parent]
+    names = ("mihomo.exe", "verge-mihomo.exe", "mihomo", "verge-mihomo")
+    candidates = [root / sub / name for root in roots for sub in ("", "bin") for name in names]
     for name in ("mihomo", "verge-mihomo"):
         found = shutil.which(name)
         if found:
             candidates.append(Path(found))
     candidates.extend([
+        Path.home() / ".local/bin/mihomo",
+        Path.home() / ".local/bin/verge-mihomo",
+        Path("/opt/homebrew/bin/mihomo"),
+        Path("/usr/local/bin/mihomo"),
+        Path("/Applications/Clash Verge.app/Contents/Resources/verge-mihomo"),
+        Path.home() / "Applications/Clash Verge.app/Contents/Resources/verge-mihomo",
         Path(r"D:\clash-verge\Clash Verge\verge-mihomo.exe"),
         Path(os.environ.get("LOCALAPPDATA", "")) / "Programs/Clash Verge/verge-mihomo.exe",
         Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Clash Verge/verge-mihomo.exe",
@@ -54,7 +61,7 @@ class IsolatedCore:
 
     def __enter__(self):
         if not Path(self.executable).is_file():
-            raise CoreError("找不到 Mihomo 内核，请选择 mihomo.exe / verge-mihomo.exe。")
+            raise CoreError("找不到 Mihomo 内核，请选择 mihomo 或 verge-mihomo 可执行文件。")
         if self.cancel.is_set():
             raise ScanCancelled()
         self._temp = tempfile.TemporaryDirectory(prefix="gemini-node-checker-")
