@@ -44,5 +44,31 @@ PY
 ZIP_PATH="$OUT_DIR/GeminiNodeChecker-macos-$ARCH.zip"
 ditto -c -k --sequesterRsrc --keepParent "$OUT_DIR/GeminiNodeChecker.app" "$ZIP_PATH"
 shasum -a 256 "$ZIP_PATH" > "$ZIP_PATH.sha256"
-printf '%s\n' "Created $ZIP_PATH"
-cat "$ZIP_PATH.sha256"
+
+DMG_PATH="$OUT_DIR/GeminiNodeChecker-macos-$ARCH.dmg"
+DMG_STAGING=$(mktemp -d "${TMPDIR:-/tmp}/gemini-node-checker-dmg.XXXXXX")
+cleanup_dmg_staging() {
+    "$BUILD_PYTHON" - "$DMG_STAGING" <<'PY'
+from pathlib import Path
+import shutil
+import sys
+
+path = Path(sys.argv[1])
+if path.exists():
+    shutil.rmtree(path)
+PY
+}
+trap cleanup_dmg_staging EXIT
+cp -R "$OUT_DIR/GeminiNodeChecker.app" "$DMG_STAGING/"
+ln -s /Applications "$DMG_STAGING/Applications"
+hdiutil create \
+  -volname "Gemini Node Checker" \
+  -srcfolder "$DMG_STAGING" \
+  -ov \
+  -format UDZO \
+  -imagekey zlib-level=9 \
+  "$DMG_PATH" >/dev/null
+shasum -a 256 "$DMG_PATH" > "$DMG_PATH.sha256"
+
+printf '%s\n' "Created $ZIP_PATH" "Created $DMG_PATH"
+cat "$ZIP_PATH.sha256" "$DMG_PATH.sha256"
