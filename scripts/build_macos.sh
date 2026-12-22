@@ -35,6 +35,8 @@ PY
 "$BUILD_PYTHON" -m PyInstaller \
   --noconfirm --clean --windowed \
   --name GeminiNodeChecker \
+  --icon "$ROOT_DIR/assets/icon.icns" \
+  --add-data "$ROOT_DIR/assets/icon.png:assets" \
   --osx-bundle-identifier com.mcpaiqi.geminodechecker \
   --distpath "$OUT_DIR" \
   --workpath build/pyinstaller \

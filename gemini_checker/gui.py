@@ -1299,8 +1299,15 @@ class MainWindow(QMainWindow):
 
 
 def main() -> None:
+    if os.name == "nt":
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("com.mcpaiqi.geminodechecker")
+        except Exception:
+            pass
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName("GeminiNodeChecker")
+    app.setWindowIcon(create_app_icon(128))
     app.setStyle("Fusion")
     window = MainWindow()
     window.show()

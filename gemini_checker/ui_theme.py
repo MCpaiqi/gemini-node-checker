@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import ctypes
 import os
+from pathlib import Path
+import sys
 from dataclasses import dataclass
 
 from PyQt6.QtCore import QRect, QRectF, Qt
@@ -135,8 +137,33 @@ def apply_windows_titlebar_theme(hwnd: int, dark: bool) -> None:
         pass
 
 
+def resolve_icon_path() -> Path | None:
+    """Locate the bundled application icon PNG in both frozen and source runs."""
+    candidates = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / "assets" / "icon.png")
+    candidates.append(Path(__file__).resolve().parent.parent / "assets" / "icon.png")
+    for path in candidates:
+        if path.is_file():
+            return path
+    return None
+
+
 def create_app_icon(size: int = 64) -> QIcon:
-    """Paint a crisp vector app icon (rounded gradient tile + 4-point Gemini sparkle)."""
+    """Load the bundled application icon, falling back to a vector-drawn tile."""
+    icon_path = resolve_icon_path()
+    if icon_path is not None:
+        source = QPixmap(str(icon_path))
+        if not source.isNull():
+            scaled = source.scaled(
+                size,
+                size,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            return QIcon(scaled)
+
     pixmap = QPixmap(size, size)
     pixmap.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pixmap)

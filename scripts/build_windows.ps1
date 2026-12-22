@@ -17,9 +17,14 @@ if (Test-Path $OutDir) {
 }
 New-Item -ItemType Directory -Path "build/pyinstaller", $OutDir -Force | Out-Null
 
+$IconIco = Join-Path $RootDir "assets\icon.ico"
+$IconPng = Join-Path $RootDir "assets\icon.png"
+
 & $Python -m PyInstaller `
     --noconfirm --clean --onefile --windowed `
     --name GeminiNodeChecker `
+    --icon $IconIco `
+    --add-data "$IconPng;assets" `
     --distpath $OutDir `
     --workpath build/pyinstaller `
     --specpath build `
