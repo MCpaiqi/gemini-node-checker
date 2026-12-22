@@ -43,3 +43,21 @@ def test_filter_is_applied_to_original_display_names():
     assert [n.name for n in filter_nodes(nodes, 'tw|台湾')] == ['TW-01']
     with pytest.raises(ValueError):
         filter_nodes(nodes, '[')
+
+
+def test_download_subscription_uses_standard_clash_meta_user_agent(monkeypatch):
+    from gemini_checker import subscription
+    from gemini_checker.network import Response
+
+    captured = {}
+
+    def fake_fetch(url, proxy="", **kwargs):
+        captured["url"] = url
+        captured["headers"] = kwargs.get("headers")
+        return Response(200, url, b"proxies: []")
+
+    monkeypatch.setattr(subscription, "fetch", fake_fetch)
+    body = subscription.download_subscription("https://example.test/sub")
+    assert body == "proxies: []"
+    assert captured["headers"] == {"User-Agent": subscription.SUBSCRIPTION_USER_AGENT}
+    assert subscription.SUBSCRIPTION_USER_AGENT == "clash.meta/1.18.0"

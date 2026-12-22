@@ -940,6 +940,7 @@ class MainWindow(QMainWindow):
     def _worker(self, urls, files, core, proxy, pattern, workers, timeout, check_ip_quality) -> None:
         try:
             nodes = []
+            errors = []
             sources = [("url", value) for value in urls] + [("file", value) for value in files]
             for index, (kind, value) in enumerate(sources, 1):
                 if self.cancel_event.is_set():
@@ -957,12 +958,15 @@ class MainWindow(QMainWindow):
                     nodes.extend(parsed)
                 except (SubscriptionError, OSError, UnicodeError) as error:
                     message = str(error) if isinstance(error, SubscriptionError) else "本地文件无法读取。"
+                    errors.append(f"{source}：{message}")
                     self.bridge.log.emit(f"{source}：{message}")
 
             nodes = filter_nodes(nodes, pattern)
             if self.cancel_event.is_set():
                 return
             if not nodes:
+                if errors:
+                    raise ValueError(f"没有可检测节点（{'；'.join(errors)}）。")
                 raise ValueError("没有可检测节点。请检查订阅格式、下载代理和名称筛选。")
 
             self.bridge.total.emit(len(nodes))

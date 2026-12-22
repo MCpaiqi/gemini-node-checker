@@ -9,6 +9,7 @@ from .models import Node
 from .network import NetworkError, NetworkTimeout, RequestCancelled, ResponseTooLarge, fetch
 
 MAX_SUBSCRIPTION_BYTES = 5 * 1024 * 1024
+SUBSCRIPTION_USER_AGENT = "clash.meta/1.18.0"
 
 
 class SubscriptionError(ValueError):
@@ -69,7 +70,7 @@ def download_subscription(url: str, proxy: str = "", timeout: float = 25, cancel
         raise SubscriptionError("下载代理格式无效，例如 http://127.0.0.1:7897。")
     try:
         response = fetch(url.strip(), proxy, total_timeout=60, idle_timeout=timeout, cancel=cancel,
-                         max_bytes=MAX_SUBSCRIPTION_BYTES, headers={"User-Agent": "clash.meta/GeminiNodeChecker"})
+                         max_bytes=MAX_SUBSCRIPTION_BYTES, headers={"User-Agent": SUBSCRIPTION_USER_AGENT})
         if not 200 <= response.status < 300:
             raise SubscriptionError(f"订阅下载返回 HTTP {response.status}，请检查链接是否有效。")
         return response.body.decode("utf-8-sig")
